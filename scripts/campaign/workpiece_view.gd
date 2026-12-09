@@ -113,13 +113,12 @@ func _draw() -> void:
 	# Plates with a soft shadow.
 	var top_rect := Rect2(0, -hg - W, L, W)
 	var bot_rect := Rect2(0, hg, L, W)
-	for r in [top_rect, bot_rect]:
-		draw_rect(Rect2(r.position + Vector2(0.8, 1.2), r.size), Color(0, 0, 0, 0.45))
-	draw_rect(Rect2(0, -hg, L, hg * 2), Color(0.03, 0.03, 0.04))
+	draw_rect(Rect2(0, -hg, L, hg * 2), Color(0.03, 0.02, 0.06))
 	draw_texture_rect(plates[0].texture, top_rect, false)
 	draw_texture_rect(plates[1].texture, bot_rect, false)
-	draw_rect(top_rect, Color(0, 0, 0, 0.5), false, 0.15)
-	draw_rect(bot_rect, Color(0, 0, 0, 0.5), false, 0.15)
+	draw_rect(top_rect, INK, false, 0.45)
+	draw_rect(bot_rect, INK, false, 0.45)
+	_draw_clamps()
 
 	_draw_wet()
 	if show_bevel_guides:
@@ -130,21 +129,147 @@ func _draw() -> void:
 		_draw_weld()
 	if weld and weld.arc_on:
 		# Auto-darkening helmet: everything dims except the arc.
-		draw_rect(Rect2(-500, -500, L + 1000, 1000), Color(0.0, 0.02, 0.05, 0.62))
+		draw_rect(Rect2(-500, -500, L + 1000, 1000), Color(0.06, 0.02, 0.16, 0.62))
 		_draw_puddle()
 	_draw_particles()
 	if tool_visible:
 		_draw_tool()
 
 
+const INK := Color("1a1030")
+
+
 func _draw_bench() -> void:
 	var L: float = level.plate_length
-	var r := Rect2(-400, -300, L + 800, 600)
-	draw_rect(r, Color(0.16, 0.17, 0.19))
-	var x := -400.0
-	while x < L + 400:
-		draw_rect(Rect2(x, -300, 2.0, 600), Color(0.11, 0.12, 0.13))
-		x += 25.0
+	var W: float = level.plate_width
+	var hg := half_gap()
+	# Fixture table: painted blue steel with a grid of holes.
+	draw_rect(Rect2(-400, -300, L + 800, 600), Color("2e4a7d"))
+	var vis := _visible_rect()
+	var step := 12.5
+	var y := floorf(vis.position.y / step) * step
+	while y < vis.end.y + step:
+		var x := floorf(vis.position.x / step) * step
+		while x < vis.end.x + step:
+			draw_circle(Vector2(x, y) + Vector2(0, 0.3), 1.9, Color("3d5f99"))
+			draw_circle(Vector2(x, y), 1.7, Color("16244a"))
+			x += step
+		y += step
+	# Props around the job.
+	_draw_rods(Vector2(-34, hg + W + 6))
+	_draw_helmet(Vector2(-26, -hg - W - 10))
+	_draw_soapstone(Vector2(L + 14, -hg - W + 4))
+	_draw_tape(Vector2(L + 20, hg + W + 2))
+	_draw_mug(Vector2(L + 30, -6))
+	# Plate shadows.
+	for r in [Rect2(0, -hg - W, L, W), Rect2(0, hg, L, W)]:
+		draw_rect(Rect2(r.position + Vector2(1.2, 1.8), r.size), Color(0.02, 0.0, 0.1, 0.5))
+
+
+func _visible_rect() -> Rect2:
+	var inv := get_global_transform_with_canvas().affine_inverse()
+	var vp := get_viewport_rect().size
+	var a := inv * Vector2.ZERO
+	var b := inv * vp
+	return Rect2(a, b - a)
+
+
+func _draw_clamps() -> void:
+	var L: float = level.plate_length
+	var W: float = level.plate_width
+	var hg := half_gap()
+	for x in [10.0, L - 10.0]:
+		for side in [-1.0, 1.0]:
+			var edge: float = side * (hg + W)
+			_draw_clamp(Vector2(x, edge), side)
+
+
+func _draw_clamp(at: Vector2, side: float) -> void:
+	# Small orange C-clamp biting the far edge of a plate (top-down).
+	var body := Rect2(at.x - 3.0, at.y + (1.0 if side > 0 else -8.0), 6.0, 7.0)
+	_outlined_rect(body, Color("ff8a1f"), 1.0)
+	draw_rect(Rect2(body.position + Vector2(0.8, 0.8), Vector2(1.4, body.size.y - 1.6)), Color(1, 1, 1, 0.3))
+	var pad := at + Vector2(0, -side * 1.6)
+	draw_circle(pad, 2.1, INK)
+	draw_circle(pad, 1.6, Color("c8cdd9"))
+	draw_circle(pad + Vector2(-0.5, -0.5), 0.6, Color(1, 1, 1, 0.7))
+	var screw_end := at + Vector2(0, side * 12.0)
+	draw_line(at + Vector2(0, side * 8.0), screw_end, INK, 1.6)
+	draw_line(at + Vector2(0, side * 8.0), screw_end, Color("8d93a6"), 0.9)
+	draw_line(screw_end + Vector2(-3, 0), screw_end + Vector2(3, 0), INK, 2.0)
+	draw_line(screw_end + Vector2(-3, 0), screw_end + Vector2(3, 0), Color("ff4f8b"), 1.2)
+
+
+func _capsule(a: Vector2, b: Vector2, r: float, col: Color) -> void:
+	draw_line(a, b, INK, r * 2.0 + 0.9)
+	draw_circle(a, r + 0.45, INK)
+	draw_circle(b, r + 0.45, INK)
+	draw_line(a, b, col, r * 2.0)
+	draw_circle(a, r, col)
+	draw_circle(b, r, col)
+	var off := Vector2(-r * 0.35, -r * 0.35)
+	draw_line(a + off, b + off, col.lightened(0.3), r * 0.45)
+
+
+func _outlined_rect(r: Rect2, c: Color, _radius: float) -> void:
+	draw_rect(r.grow(0.5), INK)
+	draw_rect(r, c)
+
+
+func _draw_rods(at: Vector2) -> void:
+	for k in 5:
+		var o := at + Vector2(k * 1.6, k * 1.1)
+		draw_line(o, o + Vector2(70, 10), INK, 1.6)
+		draw_line(o, o + Vector2(70, 10), Color("d99a5b"), 0.9)
+		draw_line(o + Vector2(0, -0.2), o + Vector2(70, 9.8), Color(1, 0.85, 0.6, 0.6), 0.3)
+	draw_line(at + Vector2(20, -2), at + Vector2(22, 10), INK, 3.2)
+	draw_line(at + Vector2(20, -2), at + Vector2(22, 10), Color("3d8bff"), 2.2)
+
+
+func _draw_helmet(c: Vector2) -> void:
+	var pts := PackedVector2Array()
+	for k in 24:
+		var a := k * TAU / 24.0
+		pts.append(c + Vector2(cos(a) * 20.0, sin(a) * 14.0))
+	var o := pts.duplicate()
+	o.append(pts[0])
+	draw_colored_polygon(pts, Color("2a2440"))
+	draw_polyline(o, INK, 1.4, true)
+	# Flame decal.
+	var flame := PackedVector2Array([c + Vector2(-14, 6), c + Vector2(-6, -6), c + Vector2(-4, 2), c + Vector2(2, -9), c + Vector2(4, 1), c + Vector2(10, -5), c + Vector2(12, 6)])
+	draw_colored_polygon(flame, Color("ff4f8b"))
+	var inner := PackedVector2Array([c + Vector2(-10, 6), c + Vector2(-5, -1), c + Vector2(-2, 4), c + Vector2(3, -4), c + Vector2(5, 4), c + Vector2(9, 1), c + Vector2(10, 6)])
+	draw_colored_polygon(inner, Color("ffd23f"))
+	draw_rect(Rect2(c + Vector2(-7, 7), Vector2(14, 4.5)), Color("1fc8b8"))
+	draw_rect(Rect2(c + Vector2(-7, 7), Vector2(14, 4.5)), INK, false, 0.8)
+
+
+func _draw_soapstone(at: Vector2) -> void:
+	draw_set_transform(at, -0.4, Vector2.ONE)
+	draw_rect(Rect2(-1.8, -9, 3.6, 18), INK)
+	draw_rect(Rect2(-1.2, -8.4, 2.4, 16.8), Color("f4f1ea"))
+	draw_rect(Rect2(-2.4, 2, 4.8, 8.5), INK)
+	draw_rect(Rect2(-1.8, 2.6, 3.6, 7.3), Color("7ed957"))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_tape(c: Vector2) -> void:
+	draw_circle(c, 9.5, INK)
+	draw_circle(c, 8.6, Color("ffd23f"))
+	draw_circle(c, 4.0, INK)
+	draw_circle(c, 3.2, Color("2a2440"))
+	draw_circle(c + Vector2(-3, -3.5), 2.0, Color(1, 1, 1, 0.4))
+	draw_rect(Rect2(c + Vector2(-16, 6), Vector2(16, 3)), INK)
+	draw_rect(Rect2(c + Vector2(-15.5, 6.5), Vector2(15.5, 2)), Color("fff6e5"))
+
+
+func _draw_mug(c: Vector2) -> void:
+	draw_circle(c + Vector2(6, 0), 3.4, INK)
+	draw_circle(c + Vector2(6, 0), 2.2, Color("2e4a7d"))
+	draw_circle(c, 7.2, INK)
+	draw_circle(c, 6.4, Color("ff4f8b"))
+	draw_circle(c, 5.0, Color("5a3218"))
+	draw_circle(c + Vector2(-1.5, -1.5), 1.6, Color(1, 1, 1, 0.25))
 
 
 func _draw_wet() -> void:
@@ -166,15 +291,15 @@ func _dashed_h(y: float, color: Color, width: float, dash := 2.0, gap := 1.5) ->
 func _draw_bevel_guides() -> void:
 	var hg := half_gap()
 	var bt := LevelDefs.bevel_target_width(level)
-	var c := Color(1.0, 1.0, 1.0, 0.75)
-	_dashed_h(-hg - bt, c, 0.18, 1.2, 0.8)
-	_dashed_h(hg + bt, c, 0.18, 1.2, 0.8)
+	var c := Color("ffd23f")
+	_dashed_h(-hg - bt, c, 0.3, 1.2, 0.8)
+	_dashed_h(hg + bt, c, 0.3, 1.2, 0.8)
 
 
 func _draw_clean_guides() -> void:
 	var hg := half_gap()
 	var z: float = level.clean_zone
-	var chalk := Color(0.95, 0.95, 0.85, 0.7)
+	var chalk := Color("7ef0ff")
 	_dashed_h(-hg - z, chalk, 0.35, 3.0, 2.0)
 	_dashed_h(hg + z, chalk, 0.35, 3.0, 2.0)
 
@@ -290,17 +415,20 @@ func _draw_tool() -> void:
 		Tool.GRINDER:
 			var body_dir := Vector2(0.35, away).normalized()
 			var body_start := p + body_dir * (GRINDER_R + 1.5)
-			draw_line(body_start, body_start + body_dir * 22.0, Color(0.05, 0.05, 0.06, 0.35), 8.5)
-			draw_line(body_start, body_start + body_dir * 22.0, Color(0.12, 0.42, 0.52, 0.9), 7.0)
-			draw_line(body_start + body_dir * 16.0, body_start + body_dir * 21.0, Color(0.1, 0.1, 0.12, 0.9), 7.0)
-			draw_circle(p, GRINDER_R + 1.2, Color(0.25, 0.27, 0.3, 0.55))
+			draw_line(body_start + Vector2(1, 1.5), body_start + body_dir * 22.0 + Vector2(1, 1.5), Color(0, 0, 0.1, 0.3), 7.5)
+			_capsule(body_start, body_start + body_dir * 14.0, 3.2, Color("1fc8b8"))
+			_capsule(body_start + body_dir * 15.0, body_start + body_dir * 22.0, 2.8, Color("2b2b3a"))
+			draw_circle(body_start + body_dir * 4.0, 1.0, Color("ffd23f"))
+			draw_arc(p, GRINDER_R + 1.0, body_dir.angle() + PI * 0.55, body_dir.angle() + PI * 1.45, 16, INK, 1.4)
+			draw_arc(p, GRINDER_R + 1.0, body_dir.angle() + PI * 0.55, body_dir.angle() + PI * 1.45, 16, Color("ffd23f"), 0.7)
 			draw_circle(p, GRINDER_R, Color(0.35, 0.33, 0.32, 0.55))
 			for k in 3:
 				var a := _spin + k * TAU / 3.0
 				draw_line(p, p + Vector2.from_angle(a) * GRINDER_R, Color(0.9, 0.9, 0.9, 0.5), 0.2)
 			draw_arc(p, GRINDER_R, 0, TAU, 32, Color(1, 1, 1, 0.9), 0.18)
 		Tool.WIRE_WHEEL:
-			draw_circle(p, WHEEL_R, Color(0.75, 0.6, 0.3, 0.35))
+			draw_circle(p, WHEEL_R + 0.4, Color(INK, 0.6))
+			draw_circle(p, WHEEL_R, Color(0.85, 0.65, 0.25, 0.45))
 			for k in 16:
 				var a := _spin * 1.3 + k * TAU / 16.0
 				draw_line(p + Vector2.from_angle(a) * 0.8, p + Vector2.from_angle(a) * WHEEL_R, Color(0.85, 0.7, 0.4, 0.85), 0.15)
@@ -308,14 +436,17 @@ func _draw_tool() -> void:
 			draw_arc(p, WHEEL_R, 0, TAU, 32, Color(1, 1, 1, 0.8), 0.15)
 		Tool.ACETONE:
 			var bottle := p + Vector2(6, away * 9)
-			draw_rect(Rect2(bottle - Vector2(2.5, 4.5), Vector2(5, 9)), Color(0.85, 0.2, 0.2, 0.9))
-			draw_rect(Rect2(bottle - Vector2(2.5, 1.0), Vector2(5, 2)), Color(0.95, 0.95, 0.95, 0.9))
-			draw_line(bottle, p, Color(0.2, 0.2, 0.2, 0.9), 0.6)
+			draw_line(bottle, p, INK, 1.0)
+			draw_line(bottle, p, Color("eeeeee"), 0.5)
+			_outlined_rect(Rect2(bottle - Vector2(2.5, 4.5), Vector2(5, 9)), Color("ff4d4d"), 1.0)
+			draw_rect(Rect2(bottle - Vector2(2.5, 1.0), Vector2(5, 2)), Color("fff6e5"))
+			draw_rect(Rect2(bottle - Vector2(1.8, 3.8), Vector2(1.0, 7.6)), Color(1, 1, 1, 0.3))
 			draw_arc(p, SPRAY_R, 0, TAU, 32, Color(0.7, 0.9, 1.0, 0.8), 0.15)
 		Tool.RAG:
 			var wob := Vector2(sin(_time * 18.0), cos(_time * 14.0)) * (0.4 if tool_active else 0.0)
 			var q := p + wob
-			draw_circle(q, RAG_R, Color(0.72, 0.8, 0.9, 0.85))
+			draw_circle(q, RAG_R + 0.45, INK)
+			draw_circle(q, RAG_R, Color("7fb2ff"))
 			draw_circle(q + Vector2(-1.2, -1.0), RAG_R * 0.55, Color(0.82, 0.88, 0.95, 0.9))
 			for k in 4:
 				var a := k * 1.7 + 0.3
@@ -323,9 +454,10 @@ func _draw_tool() -> void:
 		Tool.TORCH:
 			# Torch leans back from the direction of travel; cup sits just behind the arc.
 			var cup := p + Vector2(-2.2, -3.2)
-			draw_line(cup + Vector2(-2, -3), cup + Vector2(-12, -26), Color(0.08, 0.08, 0.09), 5.0)
-			draw_line(cup + Vector2(-2, -3), cup + Vector2(-12, -26), Color(0.2, 0.2, 0.22), 3.6)
-			draw_circle(cup, 2.6, Color(0.88, 0.58, 0.48, 0.92))
+			_capsule(cup + Vector2(-2, -4), cup + Vector2(-12, -26), 2.0, Color("2b2b3a"))
+			_capsule(cup + Vector2(-9, -19), cup + Vector2(-11, -24), 2.2, Color("8a5cff"))
+			draw_circle(cup, 3.1, INK)
+			draw_circle(cup, 2.6, Color("f28c6a"))
 			draw_circle(cup, 1.4, Color(0.3, 0.25, 0.25, 0.9))
 			draw_line(cup, p, Color(0.6, 0.6, 0.65), 0.35)
 			# Filler rod comes in from the front.

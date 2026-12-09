@@ -23,6 +23,8 @@ var dab_center := Vector2.ZERO
 var dab_radius := 0.0
 var dab_zone := Rect2()          # optional larger zone (e.g. right third of the screen)
 var touch_offset := Vector2(0, -70)
+## Optional: returns true for screen points covered by HUD buttons, so presses there are ignored.
+var blocker: Callable
 
 var _finger := -1
 var _dab_fingers := {}
@@ -38,7 +40,7 @@ func handle(event: InputEvent) -> bool:
 				if dab_enabled and _in_dab(mb.position):
 					dab_pressed.emit()
 					return true
-				if play_rect.has_point(mb.position):
+				if play_rect.has_point(mb.position) and not _blocked(mb.position):
 					active = true
 					is_touch = false
 					finger_pos = mb.position
@@ -70,7 +72,7 @@ func handle(event: InputEvent) -> bool:
 				_dab_fingers[st.index] = true
 				dab_pressed.emit()
 				return true
-			if _finger == -1 and play_rect.has_point(st.position):
+			if _finger == -1 and play_rect.has_point(st.position) and not _blocked(st.position):
 				_finger = st.index
 				active = true
 				is_touch = true
@@ -109,6 +111,10 @@ func consume_delta() -> Vector2:
 	var d := drag_delta
 	drag_delta = Vector2.ZERO
 	return d
+
+
+func _blocked(p: Vector2) -> bool:
+	return blocker.is_valid() and bool(blocker.call(p))
 
 
 func _in_dab(p: Vector2) -> bool:
