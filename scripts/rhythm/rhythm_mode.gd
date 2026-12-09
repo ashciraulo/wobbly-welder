@@ -2,14 +2,20 @@ extends Node2D
 ## Endless weld, side-on: the joint scrolls in from the left toward the torch on the right.
 ## Filler markers sit on the joint where metal is needed (closer together where the gap is
 ## wide, irregular otherwise); dab as each one reaches the weld pool.
-## Steer up/down to follow the joint (weave through wide gaps). Bead quality drains on
-## misses; the run ends at zero.
+## Steer up/down to follow the joint (weave through wide gaps, following the guide).
+## Bead quality drains on misses; the run ends at zero.
+##
+## Drawing is split so little is redrawn each frame: the table and the plates are drawn
+## once per chunk of joint and just slide along; the bead redraws only the chunk being
+## welded; the torch, markers and effects are the only things drawn every frame.
 
 enum State { READY, PLAYING, OVER }
 
 const DabButton := preload("res://scripts/campaign/campaign_level.gd").DabButton
-const PUDDLE_R := 15.0
+const PUDDLE_R := EndlessBead.PUDDLE_R
 const SEG := 24.0              # px of travel judged at a time for fusion
+const CHUNK := 440.0           # px of joint per pre-drawn chunk
+const HOLE_STEP := 110.0       # fixture table hole pitch
 const START_SPEED := 110.0
 const MAX_SPEED := 300.0
 const FIRST_MARK := 520.0       # px of joint before the first filler marker
@@ -33,8 +39,8 @@ var quality := 100.0
 var _notes: Array[Dictionary] = []      # {t, done}
 var _next_mark := FIRST_MARK
 var _speed_noise := FastNoiseLite.new()
-var _bead: Array[Vector2] = []          # (s, x)
-var _dimes: Array[Dictionary] = []      # {s, x, r, kind}
+var bead := EndlessBead.new()
+var _seg_quality := {}                  # segment index -> 0 fused, 1 one edge (cold lap), 2 off the joint
 var _pops: Array[Dictionary] = []       # floating feedback text {text, color, age, x}
 var _seg_start := 0.0
 var _seg_min := INF
@@ -53,6 +59,12 @@ var _dist: HudWidgets.RingGauge
 var _overlay_layer: CanvasLayer
 var _overlay: Control
 var _dab_button: Control
+var _table: Node2D
+var _ground_layer: Node2D
+var _bead_layer: Node2D
+var _tint: Node2D
+var _fx: Node2D
+var _chunks := {}                       # chunk index -> {ground, bead}
 
 
 func _ready() -> void:
@@ -62,6 +74,16 @@ func _ready() -> void:
 	_speed_noise.frequency = 0.01
 	input.touch_offset = Vector2.ZERO
 	input.dab_pressed.connect(_on_dab)
+	_table = Painter.new(_draw_table)
+	add_child(_table)
+	_ground_layer = Node2D.new()
+	add_child(_ground_layer)
+	_tint = Painter.new(_draw_tint)
+	add_child(_tint)
+	_bead_layer = Node2D.new()
+	add_child(_bead_layer)
+	_fx = Painter.new(_draw_fx)
+	add_child(_fx)
 	_add_vignette()
 	_build_hud()
 	get_viewport().size_changed.connect(_layout)
@@ -92,6 +114,12 @@ func _layout() -> void:
 	input.play_rect = Rect2(sz.x * 0.4, 0, sz.x * 0.6, sz.y)
 	input.dab_zone = Rect2(0, 100, sz.x * 0.4, sz.y - 100)
 	input.dab_enabled = true
+	# Everything pre-drawn depends on the screen size.
+	for k in _chunks.keys():
+		_free_chunk(k)
+	if _table:
+		_table.queue_redraw()
+		_tint.queue_redraw()
 
 
 func _add_vignette() -> void:
@@ -311,7 +339,8 @@ func _on_dab() -> void:
 		# Stray dab: a blob of filler where it wasn't wanted.
 		combo = 0
 		quality -= 5.0
-		_dimes.append({"s": s, "x": torch_x, "r": PUDDLE_R * 1.35, "kind": "blob"})
+		bead.blobs.append(Vector2(s, torch_x))
+		_dirty_bead(s)
 		_pop("BLOB", UIKit.BAD)
 		Sfx.play("clunk", -6.0)
 		return
@@ -332,7 +361,8 @@ func _on_dab() -> void:
 		_pop("GOOD", UIKit.YELLOW)
 		Sfx.play("good", -10.0)
 	Sfx.play("dab", -8.0, _rng.randf_range(0.9, 1.1))
-	_dimes.append({"s": s, "x": torch_x, "r": PUDDLE_R + 3.0, "kind": "perfect" if result == RhythmJudge.PERFECT else "good"})
+	bead.ripples.append({"s": s, "kind": "perfect" if result == RhythmJudge.PERFECT else "good"})
+	_dirty_bead(s)
 
 
 func _pop(text: String, color: Color) -> void:
@@ -350,15 +380,18 @@ func _process(delta: float) -> void:
 			_pops.remove_at(i)
 	if state == State.PLAYING:
 		_tick(delta)
+	_sync_chunks()
 	_update_hud()
-	queue_redraw()
+	_fx.queue_redraw()
 
 
 func _tick(delta: float) -> void:
 	t += delta
 	# Travel speed creeps up, and surges/eases a little so timing never settles into a beat.
+	# Wide gaps slow you down, as weaving does for a real welder.
 	base_speed = minf(MAX_SPEED, START_SPEED + t * 1.8)
-	speed = base_speed * (1.0 + 0.22 * _speed_noise.get_noise_1d(t * 40.0))
+	var wide := smoothstep(RhythmTrack.NARROW + 8.0, RhythmTrack.WIDE, track.gap_at(s))
+	speed = base_speed * (1.0 + 0.22 * _speed_noise.get_noise_1d(t * 40.0)) * lerpf(1.0, 0.6, wide)
 	s += speed * delta
 	_steer(delta)
 	_schedule_notes()
@@ -380,20 +413,35 @@ func _steer(delta: float) -> void:
 		torch_x = lerpf(torch_x, target, 1.0 - exp(-18.0 * delta))
 	var k := Input.get_axis("ui_up", "ui_down")
 	torch_x += k * 320.0 * delta
+	if Perf.autopilot:
+		_autopilot(delta)
 	torch_x = clampf(torch_x, -limit, limit)
-	if _bead.is_empty() or s - _bead[-1].x > 3.0:
-		_bead.append(Vector2(s, torch_x))
+	if bead.add_point(s, torch_x, track.center_at(s)):
+		_dirty_bead(s)
+
+
+## Debug only: follow the joint (and the weave guide) and dab on time.
+func _autopilot(delta: float) -> void:
+	var g := track.gap_at(s)
+	var target := track.center_at(s)
+	if EndlessBead.needs_weave(g):
+		target += EndlessBead.weave_offset(s, g)
+	torch_x = lerpf(torch_x, target, 1.0 - exp(-30.0 * delta))
+	for n in _notes:
+		if not n.done and float(n.s) - s < maxf(speed * 0.02, speed * delta * 0.6):
+			_on_dab()
+			break
 
 
 func _schedule_notes() -> void:
-	# Filler markers live on the joint itself. Wide gaps need more metal, so markers bunch up
-	# there; elsewhere the spacing wanders so the timing stays unpredictable.
+	# Filler markers live on the joint itself, with irregular spacing so the timing stays
+	# unpredictable. Wide gaps keep them a little sparser so there's time to weave.
 	var ahead := s + _torch_sx() + 60.0
 	while _next_mark < ahead:
 		_notes.append({"s": _next_mark, "done": false})
 		var gap := track.gap_at(_next_mark)
 		var wide := clampf((gap - RhythmTrack.NARROW) / (RhythmTrack.WIDE - RhythmTrack.NARROW), 0.0, 1.0)
-		var spacing := lerpf(78.0, 40.0, wide) * _rng.randf_range(0.65, 1.5)
+		var spacing := lerpf(78.0, 66.0, wide) * _rng.randf_range(0.65, 1.5)
 		if wide < 0.2 and _rng.randf() < 0.12:
 			spacing += _rng.randf_range(60.0, 160.0)   # a stretch that needs no filler
 		_next_mark += spacing
@@ -406,6 +454,8 @@ func _judge_missed_notes() -> void:
 			n.done = true
 			combo = 0
 			quality -= 8.0
+			bead.craters.append(float(n.s))
+			_dirty_bead(float(n.s))
 			_pop("MISS", UIKit.BAD)
 			Sfx.play("miss", -8.0)
 		if n.done and s - float(n.s) > 200.0:
@@ -413,30 +463,33 @@ func _judge_missed_notes() -> void:
 
 
 func _track_fusion() -> void:
-	_seg_min = minf(_seg_min, torch_x)
-	_seg_max = maxf(_seg_max, torch_x)
+	bead.wet(s, torch_x, track.edges_at(s))
 	if s - _seg_start < SEG:
 		return
-	var e := track.edges_at(_seg_start + SEG * 0.5)
-	var left_ok := _seg_min - PUDDLE_R <= e.x + 4.0 and _seg_max + PUDDLE_R >= e.x - 2.0
-	var right_ok := _seg_max + PUDDLE_R >= e.y - 4.0 and _seg_min - PUDDLE_R <= e.y + 2.0
+	var mid := _seg_start + SEG * 0.5
+	var e := track.edges_at(mid)
+	var top_ok := bead.top_wet(s)
+	var bot_ok := bead.bot_wet(s)
 	var mult := RhythmJudge.multiplier(combo)
-	if left_ok and right_ok:
+	var q := 0
+	if top_ok and bot_ok:
 		score += 5 * mult
 		quality = minf(100.0, quality + 0.3)
-	elif left_ok or right_ok:
+	elif top_ok or bot_ok:
+		q = 1
 		quality -= 1.2
 		if t - _last_lap_msg > 1.0:
 			_last_lap_msg = t
-			_pop("WEAVE!" if e.y - e.x > 40.0 else "COLD LAP", UIKit.ACCENT)
+			_pop("WEAVE!" if EndlessBead.needs_weave(e.y - e.x) else "COLD LAP", UIKit.ACCENT)
 	else:
+		q = 2
 		quality -= 2.5
 		if t - _last_lap_msg > 1.0:
 			_last_lap_msg = t
 			_pop("OFF THE JOINT", UIKit.BAD)
+	_seg_quality[int(floorf(mid / SEG))] = q
+	_dirty_bead(mid)
 	_seg_start += SEG
-	_seg_min = INF
-	_seg_max = -INF
 
 
 func _update_hud() -> void:
@@ -450,137 +503,313 @@ func _update_hud() -> void:
 	_dist.center_text = "%.1fm" % (s / 1000.0)
 
 
+# --- chunks -------------------------------------------------------------------------
+
+func _sync_chunks() -> void:
+	var sz := _screen()
+	var tx := _torch_sx()
+	var cy := _cy()
+	var k0 := floori((s - (sz.x - tx) - 60.0) / CHUNK)
+	var k1 := floori((s + tx + 60.0) / CHUNK)
+	for k in _chunks.keys():
+		if k < k0 or k > k1:
+			_free_chunk(k)
+	for k in range(k0, k1 + 1):
+		if not _chunks.has(k):
+			var g := Painter.new(_draw_ground, k * CHUNK)
+			var b := Painter.new(_draw_bead, k * CHUNK)
+			_ground_layer.add_child(g)
+			_bead_layer.add_child(b)
+			_chunks[k] = {"ground": g, "bead": b}
+		var pos := Vector2(tx - (k * CHUNK - s), cy)
+		_chunks[k].ground.position = pos
+		_chunks[k].bead.position = pos
+	_table.position = Vector2(tx + fposmod(s, HOLE_STEP), 0.0)
+	bead.trim(s - (sz.x - tx) - 80.0)
+
+
+func _free_chunk(k: int) -> void:
+	_chunks[k].ground.queue_free()
+	_chunks[k].bead.queue_free()
+	_chunks.erase(k)
+
+
+## The bead around `ws` changed: redraw the chunks it shows in.
+func _dirty_bead(ws: float) -> void:
+	var k0 := floori((ws - EndlessBead.SPREAD - 24.0) / CHUNK)
+	var k1 := floori((ws + EndlessBead.SPREAD + 24.0) / CHUNK)
+	for k in range(k0, k1 + 1):
+		if _chunks.has(k):
+			_chunks[k].bead.queue_redraw()
+
+
 # --- drawing ---------------------------------------------------------------------
 
 const INK := Color("1a1030")
 const PLATE_W := 250.0     # px from the joint edge to the far plate edge
 const CLEAN_W := 120.0     # wire-wheeled band
 const BEVEL_W := 20.0      # ground bevel band
+const EDGE_STEP := 8.0     # px of travel between plate outline samples
 
 
-func _draw() -> void:
+## The blue fixture table, same as the campaign's. Drawn once; slides as you travel.
+func _draw_table(ci: Painter) -> void:
 	var sz := _screen()
-	var cy := _cy()
 	var tx := _torch_sx()
-	_draw_table(sz)
-	# Plates, built from bands following the joint: bevel, cleaned zone, mill scale.
+	ci.draw_rect(Rect2(-tx - HOLE_STEP * 2.0, 0, sz.x + HOLE_STEP * 4.0, sz.y), Color("2e4a7d"))
+	var j0 := -int(ceilf((sz.x - tx) / HOLE_STEP)) - 1
+	var j1 := int(ceilf(tx / HOLE_STEP)) + 2
+	var y := 30.0
+	while y < sz.y + HOLE_STEP:
+		for j in range(j0, j1 + 1):
+			var p := Vector2(-j * HOLE_STEP, y)
+			ci.draw_circle(p + Vector2(0, 2.5), 15.0, Color("3d5f99"))
+			ci.draw_circle(p, 14.0, Color("16244a"))
+		y += HOLE_STEP
+
+
+## One chunk of both plates, the gap and the weave guide. Local x = -(ws - s0), y from the
+## screen's centre line.
+func _draw_ground(ci: Painter) -> void:
+	var s0 := ci.s0
 	var xs := PackedFloat32Array()
 	var tops := PackedFloat32Array()
 	var bots := PackedFloat32Array()
-	var x := -24.0
-	while x <= sz.x + 24.0:
-		var e := track.edges_at(s + (tx - x))
-		xs.append(x)
-		tops.append(cy + e.x)
-		bots.append(cy + e.y)
-		x += 8.0
-	draw_rect(Rect2(Vector2.ZERO, sz), Color(0, 0, 0, 0))
+	var ws := s0 - EDGE_STEP
+	while ws <= s0 + CHUNK + EDGE_STEP + 0.1:
+		var e := track.edges_at(ws)
+		xs.append(-(ws - s0))
+		tops.append(e.x)
+		bots.append(e.y)
+		ws += EDGE_STEP
+	# Drop shadow only over this chunk's own span, so neighbours don't double it up.
+	var inner := xs.slice(1, xs.size() - 1)
+	var shadow := Color(0.02, 0.0, 0.1, 0.45)
+	var t_in := tops.slice(1, tops.size() - 1)
+	var b_in := bots.slice(1, bots.size() - 1)
+	DrawUtil.strip_flat(ci, DrawUtil.shifted(inner, 4.0), DrawUtil.shifted(t_in, 6.0 - PLATE_W - 6.0), DrawUtil.shifted(t_in, 6.0), shadow)
+	DrawUtil.strip_flat(ci, DrawUtil.shifted(inner, 4.0), DrawUtil.shifted(b_in, 6.0), DrawUtil.shifted(b_in, 6.0 + PLATE_W + 6.0), shadow)
 	for side in [-1.0, 1.0]:
 		var edge := tops if side < 0 else bots
-		_band(xs, edge, side, 0.0, PLATE_W + 6.0, Color(0.02, 0.0, 0.1, 0.45), Vector2(4, 6))
-		_band(xs, edge, side, 0.0, PLATE_W + 3.0, INK)
-		_band(xs, edge, side, 0.0, PLATE_W, Color("3a4150"))
-		_band(xs, edge, side, 0.0, CLEAN_W, Color("aeb5c4"))
-		_band(xs, edge, side, 0.0, BEVEL_W, Color("e9edf4"))
-		_band(xs, edge, side, BEVEL_W - 2.0, BEVEL_W, Color("c3c9d6"))
-	# Dark gap between the plates.
-	var gap_poly := PackedVector2Array()
-	for i in xs.size():
-		gap_poly.append(Vector2(xs[i], tops[i]))
-	for i in range(xs.size() - 1, -1, -1):
-		gap_poly.append(Vector2(xs[i], bots[i]))
-	draw_colored_polygon(gap_poly, Color(0.03, 0.02, 0.06))
-	_draw_speckles(sz)
-	# Weave hint for an upcoming wide gap.
-	var ahead_s := s + 220.0
-	if track.gap_at(ahead_s) > 40.0 and state == State.PLAYING:
-		var wob := sin(t * 10.0) * 10.0
-		UIKit.draw_text(self, Vector2(tx - 220 - 120, cy + track.center_at(ahead_s) - 64 + wob), "WEAVE!", 34, UIKit.PINK, HORIZONTAL_ALIGNMENT_CENTER, 240, 10)
-	# Heat tint, fused track and stack of dimes trailing behind the torch (to the right).
-	for b in _bead:
-		var bx := _col_x(b.x)
-		if bx < tx - 5 or bx > sz.x + 40:
-			continue
-		draw_circle(Vector2(bx, cy + b.y), PUDDLE_R * 2.4, Color(0.86, 0.72, 0.40, 0.10))
-		draw_circle(Vector2(bx, cy + b.y), PUDDLE_R * 1.6, Color(0.52, 0.30, 0.55, 0.10))
-	for b in _bead:
-		var bx := _col_x(b.x)
-		if bx < tx - 5 or bx > sz.x + 40:
-			continue
-		draw_circle(Vector2(bx, cy + b.y), PUDDLE_R * 0.8, Color(0.55, 0.55, 0.58))
-	for d in _dimes:
-		var dx := _col_x(d.s)
-		if dx > sz.x + 40:
-			continue
-		var p := Vector2(dx, cy + float(d.x))
-		var r: float = d.r
-		var base := Color(0.80, 0.81, 0.83)
-		var rim := Color(0.80, 0.62, 0.36)
-		if d.kind == "good":
-			base = Color(0.72, 0.73, 0.75)
-		elif d.kind == "blob":
-			base = Color(0.56, 0.56, 0.58)
-			rim = Color(0.35, 0.35, 0.40)
-		draw_circle(p, r, rim.darkened(0.2))
-		draw_circle(p + Vector2(-1.0, 0), r * 0.88, base.darkened(0.12))
-		draw_circle(p + Vector2(-2.5, 0), r * 0.62, base)
-		draw_arc(p, r * 0.94, -PI * 0.5, PI * 0.5, 20, base.darkened(0.5), 2.0)
-		draw_arc(p + Vector2(-r * 0.1, -r * 0.2), r * 0.5, PI * 1.05, PI * 1.6, 10, Color(1, 1, 1, 0.55), 2.5)
-	_trim_offscreen(sz)
-	# Auto-darkening helmet tint, then the bright stuff on top.
-	draw_rect(Rect2(Vector2.ZERO, sz), Color(0.06, 0.02, 0.16, 0.38))
-	_draw_notes(sz, cy, tx)
-	var tp := Vector2(tx, cy + torch_x)
-	var flicker := 0.9 + 0.1 * sin(t * 53.0) * sin(t * 31.0)
-	var pulse := 1.0 + 0.15 * _hit_flash
-	for k in 7:
-		draw_circle(tp, (24.0 + k * 22.0) * flicker * pulse, Color(1.0, 0.55, 0.2, 0.06))
-	draw_arc(tp, 34.0 * pulse, 0, TAU, 40, INK, 10.0, true)
-	draw_arc(tp, 34.0 * pulse, 0, TAU, 40, Color(UIKit.YELLOW, 0.6 + 0.4 * _hit_flash), 5.0, true)
-	draw_circle(tp, PUDDLE_R * pulse, Color(1.0, 0.62, 0.25))
-	draw_circle(tp, PUDDLE_R * 0.78 * pulse, Color(1.0, 0.86, 0.55))
-	draw_circle(tp + Vector2(-3, -3), PUDDLE_R * 0.4, Color(1, 1, 0.92))
-	draw_circle(tp, 4.0 * flicker, Color.WHITE)
-	# Torch leans back (to the right, behind travel); filler rod feeds in from ahead (left).
-	var cup := tp + Vector2(40, -24)
-	GameIcons._capsule(self, cup + Vector2(10, -6), cup + Vector2(130, -80), 10.0, Color("2b2b3a"))
-	GameIcons._capsule(self, cup + Vector2(92, -56), cup + Vector2(114, -70), 11.0, UIKit.PURPLE)
-	draw_circle(cup, 19.0, INK)
-	draw_circle(cup, 16.0, Color("f28c6a"))
-	draw_circle(cup, 8.0, Color(0.3, 0.25, 0.25))
-	draw_line(cup, tp, Color("d8e3ff"), 3.0)
-	var tip := tp + Vector2(-36, -16).lerp(Vector2(-12, -5), _dab_anim)
-	draw_line(tip, tip + Vector2(-170, -110), INK, 8.0)
-	draw_line(tip, tip + Vector2(-170, -110), Color("d99a5b"), 4.0)
-	_draw_pops(tp)
+		_band(ci, xs, edge, side, 0.0, PLATE_W + 3.0, INK)
+		_band(ci, xs, edge, side, 0.0, PLATE_W, Color("3a4150"))
+		_band(ci, xs, edge, side, 0.0, CLEAN_W, Color("aeb5c4"))
+		_band(ci, xs, edge, side, 0.0, BEVEL_W, Color("e9edf4"))
+		_band(ci, xs, edge, side, BEVEL_W - 2.0, BEVEL_W, Color("c3c9d6"))
+	# Dark gap between the plates, a little lighter at the root so it reads as depth.
+	DrawUtil.strip_flat(ci, xs, tops, bots, Color(0.03, 0.02, 0.06))
+	_draw_speckles(ci, s0)
+	# Weave guide: a dotted zig-zag through wide gaps. Follow it and both edges get wetted.
+	ws = ceilf(s0 / 6.0) * 6.0
+	while ws < s0 + CHUNK:
+		var g := track.gap_at(ws)
+		if EndlessBead.needs_weave(g):
+			var k := clampf((g - 36.0) / 10.0, 0.0, 1.0)
+			var y := track.center_at(ws) + EndlessBead.weave_offset(ws, g)
+			ci.draw_circle(Vector2(-(ws - s0), y), 3.6, Color(INK, 0.8 * k))
+			ci.draw_circle(Vector2(-(ws - s0), y), 2.4, Color(UIKit.PINK, k))
+		ws += 6.0
 
 
 ## A strip following the joint edge, from `d0` to `d1` px away from it on one side.
-func _band(xs: PackedFloat32Array, edge: PackedFloat32Array, side: float, d0: float, d1: float, col: Color, offset := Vector2.ZERO) -> void:
-	var pts := PackedVector2Array()
-	for i in xs.size():
-		pts.append(Vector2(xs[i], edge[i] + side * d0) + offset)
-	for i in range(xs.size() - 1, -1, -1):
-		pts.append(Vector2(xs[i], edge[i] + side * d1) + offset)
-	draw_colored_polygon(pts, col)
+func _band(ci: CanvasItem, xs: PackedFloat32Array, edge: PackedFloat32Array, side: float, d0: float, d1: float, col: Color) -> void:
+	DrawUtil.strip_flat(ci, xs, DrawUtil.shifted(edge, side * d0), DrawUtil.shifted(edge, side * d1), col)
 
 
-func _draw_table(sz: Vector2) -> void:
-	# Same blue fixture table as the campaign, scrolling with travel.
-	draw_rect(Rect2(Vector2.ZERO, sz), Color("2e4a7d"))
-	var step := 110.0
-	var off := fmod(s, step)
-	var y := 30.0
-	while y < sz.y + step:
-		var x := -step + off
-		while x < sz.x + step:
-			draw_circle(Vector2(x, y + 2.5), 15.0, Color("3d5f99"))
-			draw_circle(Vector2(x, y), 14.0, Color("16244a"))
-			x += step
-		y += step
+func _draw_speckles(ci: CanvasItem, s0: float) -> void:
+	# Rust and scale blotches on the uncleaned part of the plates.
+	var band := 55.0
+	for k in range(int(ceilf(s0 / band)), int(ceilf((s0 + CHUNK) / band))):
+		var h := hash(k)
+		for j in 4:
+			var ws := k * band + j * 13.0
+			if ws >= s0 + CHUNK:
+				continue
+			var hv := float((h >> (j * 7)) & 127) / 127.0
+			var e := track.edges_at(ws)
+			var d := lerpf(CLEAN_W + 14.0, PLATE_W - 14.0, hv)
+			var y := e.x - d if j % 2 == 0 else e.y + d
+			var col := Color("8a4a22") if (h >> (j + 20)) & 1 == 0 else Color("2c313d")
+			ci.draw_circle(Vector2(-(ws - s0), y), 4.0 + (h >> (j * 3)) % 6, Color(col, 0.45))
 
 
-func _draw_notes(sz: Vector2, cy: float, tx: float) -> void:
+## Bead colours: [toe, crown, heat tint] for fused, cold-lapped and off-joint metal.
+const BEAD_LOOKS := [
+	[Color(0.47, 0.49, 0.54), Color(0.90, 0.91, 0.94), Color(0.92, 0.70, 0.30, 0.75), Color(0.35, 0.40, 0.85, 0.5)],
+	[Color(0.40, 0.38, 0.37), Color(0.66, 0.64, 0.62), Color(0.55, 0.42, 0.30, 0.6), Color(0.30, 0.28, 0.30, 0.4)],
+	[Color(0.28, 0.27, 0.27), Color(0.48, 0.46, 0.45), Color(0.25, 0.22, 0.22, 0.6), Color(0.12, 0.10, 0.10, 0.4)],
+]
+
+
+func _bead_look(ws: float) -> Array:
+	return BEAD_LOOKS[int(_seg_quality.get(int(floorf(ws / SEG)), 0))]
+
+
+## One chunk of the bead: heat tint, a rounded bead body, freeze ripples, filler dimes,
+## missed (sunken) spots and stray blobs.
+func _draw_bead(ci: Painter) -> void:
+	var s0 := ci.s0
+	var n := bead.path_s.size()
+	if n < 2:
+		return
+	var i0 := maxi(0, bead.index_at(s0) - 1)
+	var i1 := mini(n - 1, bead.index_at(s0 + CHUNK) + 1)
+	if i1 - i0 < 1:
+		return
+	var xs := PackedFloat32Array()
+	var tops := PackedFloat32Array()
+	var bots := PackedFloat32Array()
+	var mids := PackedFloat32Array()
+	var toe := PackedColorArray()
+	var crown := PackedColorArray()
+	var tint := PackedColorArray()
+	var tint2 := PackedColorArray()
+	var clear := PackedColorArray()
+	for i in range(i0, i1 + 1):
+		var ws := bead.path_s[i]
+		var e := bead.extents(i)
+		var look := _bead_look(ws)
+		xs.append(-(ws - s0))
+		tops.append(e.x)
+		bots.append(e.y)
+		mids.append((e.x + e.y) * 0.5)
+		toe.append(look[0])
+		crown.append(look[1])
+		tint.append(look[2])
+		tint2.append(look[3])
+		clear.append(Color(look[3], 0.0))
+	# Oxide colours fading out from the toes: straw/gold, then blue, then nothing.
+	DrawUtil.strip(ci, xs, DrawUtil.shifted(tops, -9.0), tops, tint2, tint)
+	DrawUtil.strip(ci, xs, DrawUtil.shifted(tops, -20.0), DrawUtil.shifted(tops, -9.0), clear, tint2)
+	DrawUtil.strip(ci, xs, bots, DrawUtil.shifted(bots, 9.0), tint, tint2)
+	DrawUtil.strip(ci, xs, DrawUtil.shifted(bots, 9.0), DrawUtil.shifted(bots, 20.0), tint2, clear)
+	# Rounded body: dark at the toes, bright along the crown (lit from above).
+	DrawUtil.strip(ci, xs, DrawUtil.shifted(tops, -1.5), DrawUtil.shifted(mids, -2.0), toe, crown)
+	DrawUtil.strip(ci, xs, DrawUtil.shifted(mids, -2.0), DrawUtil.shifted(bots, 1.5), crown, toe)
+	# Fine freeze ripples every few px, then a bold dime for each dab of filler.
+	var i := i0
+	while i <= i1:
+		var ws := bead.path_s[i]
+		if ws >= s0 - 4.0 and ws < s0 + CHUNK + 4.0:
+			_ripple(ci, -(ws - s0), tops[i - i0], bots[i - i0], 1.4, Color(0.1, 0.1, 0.2, 0.22), Color(1, 1, 1, 0.22))
+		i += 2
+	for r in bead.ripples:
+		var ws: float = r.s
+		if ws < s0 - 40.0 or ws > s0 + CHUNK + 40.0:
+			continue
+		var e := bead.extents_at(ws)
+		var strong: bool = r.kind == "perfect"
+		_ripple(ci, -(ws - s0), e.x, e.y, 2.6, Color(0.2, 0.18, 0.25, 0.55), Color(1, 1, 1, 0.75 if strong else 0.5))
+	for cs in bead.craters:
+		if cs < s0 - 40.0 or cs > s0 + CHUNK + 40.0:
+			continue
+		var e := bead.extents_at(cs)
+		if e == Vector2.ZERO:
+			continue
+		# Underfilled spot: a shallow dip in the crown, shaded like a hollow (dark at the top,
+		# lit at the bottom).
+		var c := Vector2(-(cs - s0), (e.x + e.y) * 0.5)
+		var r := minf(11.0, (e.y - e.x) * 0.3)
+		ci.draw_set_transform(c, 0.0, Vector2(1.5, 1.0))
+		ci.draw_circle(Vector2.ZERO, r, Color(0.36, 0.36, 0.40))
+		ci.draw_arc(Vector2.ZERO, r, PI * 1.1, PI * 1.9, 10, Color(0.15, 0.14, 0.18, 0.8), 2.0)
+		ci.draw_arc(Vector2.ZERO, r - 1.0, PI * 0.15, PI * 0.85, 10, Color(1, 1, 1, 0.45), 1.5)
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	for b in bead.blobs:
+		if b.x < s0 - 40.0 or b.x > s0 + CHUNK + 40.0:
+			continue
+		var p := Vector2(-(b.x - s0), b.y)
+		ci.draw_circle(p + Vector2(2, 3), 19.0, Color(0.02, 0.0, 0.1, 0.4))
+		ci.draw_circle(p, 18.0, INK)
+		ci.draw_circle(p, 16.0, Color(0.50, 0.50, 0.52))
+		ci.draw_circle(p + Vector2(-3, -3), 10.0, Color(0.62, 0.62, 0.64))
+		ci.draw_circle(p + Vector2(-6, -7), 4.0, Color(1, 1, 1, 0.45))
+
+
+## One ripple across the bead: a crescent bulging toward the direction of travel (left).
+func _ripple(ci: CanvasItem, x: float, top: float, bot: float, width: float, shade: Color, shine: Color) -> void:
+	var hw := (bot - top) * 0.5
+	if hw < 2.0:
+		return
+	var c := Vector2(x + hw * 0.55, (top + bot) * 0.5)
+	var a := 0.32 * PI
+	ci.draw_arc(c, hw * 0.98, PI - a, PI + a, 12, shade, width)
+	ci.draw_arc(c + Vector2(width + 0.8, 0), hw * 0.9, PI - a * 0.8, PI + a * 0.2, 8, shine, width * 0.7)
+
+
+## Auto-darkening helmet tint over the plates. The bead stays bright on top of it so you
+## can always see how your weld is coming out.
+func _draw_tint(ci: Painter) -> void:
+	ci.draw_rect(Rect2(Vector2.ZERO, _screen()), Color(0.06, 0.02, 0.16, 0.38))
+
+
+## Everything that changes every frame: helmet dimming, markers, edge feedback, the
+## puddle, the torch and the pop-up text.
+func _draw_fx(ci: Painter) -> void:
+	var sz := _screen()
+	var cy := _cy()
+	var tx := _torch_sx()
+	# Weave hint for an upcoming wide gap.
+	var ahead_s := s + 240.0
+	if state == State.PLAYING and EndlessBead.needs_weave(track.gap_at(ahead_s)) and not EndlessBead.needs_weave(track.gap_at(s)):
+		var wob := sin(t * 10.0) * 8.0
+		UIKit.draw_text(ci, Vector2(tx - 240 - 120, cy + track.center_at(ahead_s) - 70 + wob), "WEAVE AHEAD", 30, UIKit.PINK, HORIZONTAL_ALIGNMENT_CENTER, 240, 10)
+	_draw_notes(ci, cy, tx)
+	var tp := Vector2(tx, cy + torch_x)
+	var flicker := 0.9 + 0.1 * sin(t * 53.0) * sin(t * 31.0)
+	var pulse := 1.0 + 0.15 * _hit_flash
+	# Heat glow and the still-molten tail just behind the puddle.
+	DrawUtil.glow(ci, tp, 150.0 * flicker * pulse, Color(1.0, 0.55, 0.2, 0.45))
+	var ext := bead.extents_at(s - 10.0)
+	if ext != Vector2.ZERO:
+		DrawUtil.glow_ellipse(ci, Vector2(tx + 26.0, cy + (ext.x + ext.y) * 0.5), Vector2(46.0, (ext.y - ext.x) * 0.5 + 4.0), Color(1.0, 0.6, 0.25, 0.9))
+	# Ring feedback: its top half shows the top edge, its bottom half the bottom edge.
+	# Green while the puddle is wetting that edge; flashing red with an arrow when it isn't.
+	var playing := state == State.PLAYING
+	var top_ok := (not playing) or bead.top_wet(s)
+	var bot_ok := (not playing) or bead.bot_wet(s)
+	var rr := 30.0 * pulse
+	ci.draw_arc(tp, rr, 0, TAU, 40, INK, 10.0, true)
+	ci.draw_arc(tp, rr, PI + 0.12, TAU - 0.12, 20, _edge_col(top_ok), 6.0, true)
+	ci.draw_arc(tp, rr, 0.12, PI - 0.12, 20, _edge_col(bot_ok), 6.0, true)
+	if not top_ok:
+		_arrow(ci, tp + Vector2(0, -rr - 8.0), -1.0)
+	if not bot_ok:
+		_arrow(ci, tp + Vector2(0, rr + 8.0), 1.0)
+	ci.draw_circle(tp, PUDDLE_R * pulse, Color(1.0, 0.62, 0.25))
+	ci.draw_circle(tp, PUDDLE_R * 0.78 * pulse, Color(1.0, 0.86, 0.55))
+	ci.draw_circle(tp + Vector2(-3, -3), PUDDLE_R * 0.4, Color(1, 1, 0.92))
+	ci.draw_circle(tp, 4.0 * flicker, Color.WHITE)
+	# Torch leans back (to the right, behind travel); filler rod feeds in from ahead (left).
+	var cup := tp + Vector2(40, -24)
+	GameIcons._capsule(ci, cup + Vector2(10, -6), cup + Vector2(130, -80), 10.0, Color("2b2b3a"))
+	GameIcons._capsule(ci, cup + Vector2(92, -56), cup + Vector2(114, -70), 11.0, UIKit.PURPLE)
+	ci.draw_circle(cup, 19.0, INK)
+	ci.draw_circle(cup, 16.0, Color("f28c6a"))
+	ci.draw_circle(cup, 8.0, Color(0.3, 0.25, 0.25))
+	ci.draw_line(cup, tp, Color("d8e3ff"), 3.0)
+	var tip := tp + Vector2(-36, -16).lerp(Vector2(-12, -5), _dab_anim)
+	ci.draw_line(tip, tip + Vector2(-170, -110), INK, 8.0)
+	ci.draw_line(tip, tip + Vector2(-170, -110), Color("d99a5b"), 4.0)
+	_draw_pops(ci, tp)
+
+
+func _edge_col(ok: bool) -> Color:
+	if ok:
+		return UIKit.LIME
+	return Color(UIKit.RED, 0.6 + 0.4 * absf(sin(t * 9.0)))
+
+
+## A small arrow pointing up (dir -1) or down (dir 1) from `base`: steer this way.
+func _arrow(ci: CanvasItem, base: Vector2, dir: float) -> void:
+	var b := base + Vector2(0, dir * 4.0 * absf(sin(t * 9.0)))
+	var tip := b + Vector2(0, dir * 16.0)
+	var tri := PackedVector2Array([tip, b + Vector2(-11, 0), b + Vector2(11, 0)])
+	ci.draw_colored_polygon(tri, UIKit.RED)
+	ci.draw_polyline(PackedVector2Array([tip, b + Vector2(-11, 0), b + Vector2(11, 0), tip]), INK, 2.5)
+
+
+func _draw_notes(ci: CanvasItem, cy: float, tx: float) -> void:
 	var palette := [UIKit.PINK, UIKit.YELLOW, UIKit.TEAL, UIKit.ORANGE]
 	for n in _notes:
 		if n.done:
@@ -593,42 +822,14 @@ func _draw_notes(sz: Vector2, cy: float, tx: float) -> void:
 		var p := Vector2(nx, ny)
 		var near := clampf(1.0 - absf(nx - tx) / 120.0, 0.0, 1.0)
 		var r := 13.0 + 6.0 * near
-		draw_circle(p, r + 12.0, Color(col, 0.18 + 0.25 * near))
-		draw_circle(p, r + 4.0, UIKit.INK)
-		draw_circle(p + Vector2(0, 3), r, col.darkened(0.35))
-		draw_circle(p, r, col)
-		draw_circle(p + Vector2(-r * 0.3, -r * 0.35), r * 0.35, Color(1, 1, 1, 0.55))
+		DrawUtil.glow(ci, p, r + 22.0, Color(col, 0.35 + 0.45 * near))
+		ci.draw_circle(p, r + 4.0, UIKit.INK)
+		ci.draw_circle(p + Vector2(0, 3), r, col.darkened(0.35))
+		ci.draw_circle(p, r, col)
+		ci.draw_circle(p + Vector2(-r * 0.3, -r * 0.35), r * 0.35, Color(1, 1, 1, 0.55))
 
 
-func _draw_speckles(sz: Vector2) -> void:
-	# Rust and scale blotches on the uncleaned part of the plates, scrolling with travel.
-	var tx := _torch_sx()
-	var cy := _cy()
-	var band := 50.0
-	var first := floorf((s - (sz.x - tx) - 60.0) / band)
-	var last := ceilf((s + tx + 60.0) / band)
-	for k in range(int(first), int(last) + 1):
-		var h := hash(k)
-		for j in 4:
-			var hv := float((h >> (j * 7)) & 127) / 127.0
-			var ws := k * band + j * 13.0
-			var e := track.edges_at(ws)
-			var side := -1.0 if j % 2 == 0 else 1.0
-			var d := lerpf(CLEAN_W + 14.0, PLATE_W - 14.0, hv)
-			var y := cy + (e.x - d if side < 0 else e.y + d)
-			var col := Color("8a4a22") if (h >> (j + 20)) & 1 == 0 else Color("2c313d")
-			draw_circle(Vector2(_col_x(ws), y), 4.0 + (h >> (j * 3)) % 6, Color(col, 0.45))
-
-
-func _trim_offscreen(sz: Vector2) -> void:
-	var limit := s - (sz.x - _torch_sx()) - 60.0
-	while _bead.size() > 0 and _bead[0].x < limit:
-		_bead.remove_at(0)
-	while _dimes.size() > 0 and float(_dimes[0].s) < limit:
-		_dimes.remove_at(0)
-
-
-func _draw_pops(tp: Vector2) -> void:
+func _draw_pops(ci: CanvasItem, tp: Vector2) -> void:
 	for i in _pops.size():
 		var p := _pops[i]
 		var a := 1.0 - float(p.age) / 0.8
@@ -636,4 +837,4 @@ func _draw_pops(tp: Vector2) -> void:
 		col.a = a
 		var grow := 1.0 + 0.4 * maxf(0.0, 1.0 - float(p.age) * 6.0)
 		var pos := Vector2(tp.x - 260, tp.y - 60 - float(p.age) * 70.0 - (_pops.size() - 1 - i) * 38.0)
-		UIKit.draw_text(self, pos, p.text, int(34 * grow), col, HORIZONTAL_ALIGNMENT_CENTER, 320, 10)
+		UIKit.draw_text(ci, pos, p.text, int(34 * grow), col, HORIZONTAL_ALIGNMENT_CENTER, 320, 10)

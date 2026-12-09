@@ -6,12 +6,27 @@ var _title: Label
 var _sparks: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()
 var _sound_btn: HudWidgets.IconButton
+# Layers: the backdrop is drawn once, the bead only when it grows a dime, and just the
+# sparks, dots and arc are drawn every frame.
+var _bg: Painter
+var _bead: Painter
+var _fx: Painter
+var _dimes_drawn := -1
 
 
 func _ready() -> void:
 	theme = UIKit.theme()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_rng.randomize()
+	_bg = Painter.new(_draw_bg)
+	add_child(_bg)
+	_bead = Painter.new(_draw_bead)
+	add_child(_bead)
+	_fx = Painter.new(_draw_fx)
+	add_child(_fx)
+	resized.connect(func():
+		_bg.queue_redraw()
+		_bead.queue_redraw())
 
 	var col := VBoxContainer.new()
 	col.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -115,7 +130,7 @@ func _process(delta: float) -> void:
 	# Sparks shower up from the bead at the bottom.
 	var head := fmod(_t * 110.0, size.x + 240.0)
 	if head < size.x:
-		for i in 3:
+		for i in 2:
 			_sparks.append({
 				"p": Vector2(head, size.y - 62), "v": Vector2(_rng.randf_range(-160, 160), _rng.randf_range(-420, -120)),
 				"life": _rng.randf_range(0.5, 1.2), "c": [UIKit.YELLOW, UIKit.ORANGE, Color.WHITE][_rng.randi() % 3],
@@ -128,55 +143,68 @@ func _process(delta: float) -> void:
 			continue
 		sp.v += Vector2(0, 520) * delta
 		sp.p += sp.v * delta
-	queue_redraw()
+	var dimes := _dime_count()
+	if dimes != _dimes_drawn:
+		_dimes_drawn = dimes
+		_bead.queue_redraw()
+	_fx.queue_redraw()
 
 
-func _draw() -> void:
+func _head() -> float:
+	return fmod(_t * 110.0, size.x + 240.0)
+
+
+func _dime_count() -> int:
+	return int(ceilf(minf(_head(), size.x) / 13.0))
+
+
+## Sunset-in-the-workshop gradient, a soft glow and the plates. Drawn once.
+func _draw_bg(ci: Painter) -> void:
 	var sz := size
-	# Sunset-in-the-workshop gradient.
 	var top := Color("1b1040")
 	var mid := Color("4a1f6e")
 	var bottom := Color("c2410c")
-	var bands := 24
-	for i in bands:
-		var f := float(i) / bands
-		var c := top.lerp(mid, f * 2.0) if f < 0.5 else mid.lerp(bottom, (f - 0.5) * 2.0)
-		draw_rect(Rect2(0, sz.y * f, sz.x, sz.y / bands + 1), c)
-	# Soft glow and floating dots.
-	for k in 5:
-		draw_circle(Vector2(sz.x * 0.5, sz.y * 0.3), 420 - k * 70, Color(1, 0.6, 0.3, 0.035))
+	ci.draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(sz.x, 0), Vector2(sz.x, sz.y * 0.5), Vector2(0, sz.y * 0.5)]), PackedColorArray([top, top, mid, mid]))
+	ci.draw_polygon(PackedVector2Array([Vector2(0, sz.y * 0.5), Vector2(sz.x, sz.y * 0.5), Vector2(sz.x, sz.y), Vector2(0, sz.y)]), PackedColorArray([mid, mid, bottom, bottom]))
+	DrawUtil.glow(ci, Vector2(sz.x * 0.5, sz.y * 0.3), 440.0, Color(1, 0.6, 0.3, 0.3))
+	var y0 := sz.y - 62.0
+	ci.draw_rect(Rect2(0, y0 - 44, sz.x, 40), Color("8b93ab"))
+	ci.draw_rect(Rect2(0, y0 + 4, sz.x, 40), Color("8b93ab"))
+	ci.draw_rect(Rect2(0, y0 - 44, sz.x, 6), Color("b9c0d4"))
+	ci.draw_rect(Rect2(0, y0 + 4, sz.x, 6), Color("b9c0d4"))
+	ci.draw_rect(Rect2(0, y0 - 4, sz.x, 8), Color("1a1030"))
+
+
+## The stack of dimes laid so far. Redrawn only when a new dime goes down.
+func _draw_bead(ci: Painter) -> void:
+	var y0 := size.y - 62.0
+	for k in _dime_count():
+		var p := Vector2(k * 13.0, y0)
+		ci.draw_circle(p, 17, Color("c98a3a"))
+		ci.draw_circle(p + Vector2(1, 0), 14, Color("d9dbe3"))
+		ci.draw_arc(p, 15, PI * 0.5, PI * 1.5, 12, Color("6b6f80"), 2.0)
+		ci.draw_circle(p + Vector2(-3, -5), 4, Color(1, 1, 1, 0.6))
+
+
+## Floating dots, the arc and its sparks: the only things drawn every frame.
+func _draw_fx(ci: Painter) -> void:
+	var sz := size
 	for k in 30:
 		var x := fmod(k * 137.0 + _t * (8 + k % 5 * 3), sz.x)
 		var y := fmod(k * 91.0 - _t * (10 + k % 7 * 4), sz.y)
 		if y < 0:
 			y += sz.y
-		draw_circle(Vector2(x, y), 2 + k % 3, Color(1, 0.85, 0.6, 0.12))
-	# The bead strip at the bottom.
-	var y0 := sz.y - 62.0
-	draw_rect(Rect2(0, y0 - 44, sz.x, 40), Color("8b93ab"))
-	draw_rect(Rect2(0, y0 + 4, sz.x, 40), Color("8b93ab"))
-	draw_rect(Rect2(0, y0 - 44, sz.x, 6), Color("b9c0d4"))
-	draw_rect(Rect2(0, y0 + 4, sz.x, 6), Color("b9c0d4"))
-	draw_rect(Rect2(0, y0 - 4, sz.x, 8), Color("1a1030"))
-	var head := fmod(_t * 110.0, sz.x + 240.0)
-	var x := 0.0
-	while x < head and x < sz.x:
-		var p := Vector2(x, y0)
-		draw_circle(p, 17, Color("c98a3a"))
-		draw_circle(p + Vector2(1, 0), 14, Color("d9dbe3"))
-		draw_arc(p, 15, PI * 0.5, PI * 1.5, 12, Color("6b6f80"), 2.0)
-		draw_circle(p + Vector2(-3, -5), 4, Color(1, 1, 1, 0.6))
-		x += 13.0
+		ci.draw_circle(Vector2(x, y), 2 + k % 3, Color(1, 0.85, 0.6, 0.12))
+	var head := _head()
 	if head < sz.x:
-		var hp := Vector2(head, y0)
-		for k in 7:
-			draw_circle(hp, 20.0 + k * 20.0, Color(1.0, 0.55, 0.2, 0.07))
-		draw_circle(hp, 16, Color(1.0, 0.85, 0.55))
-		draw_circle(hp, 8, Color.WHITE)
+		var hp := Vector2(head, sz.y - 62.0)
+		DrawUtil.glow(ci, hp, 150.0, Color(1.0, 0.55, 0.2, 0.5))
+		ci.draw_circle(hp, 16, Color(1.0, 0.85, 0.55))
+		ci.draw_circle(hp, 8, Color.WHITE)
 	for sp in _sparks:
 		var c: Color = sp.c
 		c.a = clampf(sp.life * 2.0, 0, 1)
-		draw_line(sp.p, sp.p - sp.v * 0.03, c, 3.0)
+		ci.draw_line(sp.p, sp.p - sp.v * 0.03, c, 3.0)
 
 
 ## Icon in a round badge, for the mode cards.

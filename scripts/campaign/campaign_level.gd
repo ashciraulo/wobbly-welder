@@ -715,8 +715,9 @@ class ScoreBar:
 		custom_minimum_size = Vector2(200, 30)
 
 	func _process(delta: float) -> void:
-		shown = move_toward(shown, target, delta * 0.9)
-		queue_redraw()
+		if shown != target:
+			shown = move_toward(shown, target, delta * 0.9)
+			queue_redraw()
 
 	func _draw() -> void:
 		var r := Rect2(Vector2(0, 4), Vector2(size.x, size.y - 8))
