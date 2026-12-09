@@ -92,9 +92,13 @@ func handle(event: InputEvent) -> bool:
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
 		if sd.index == _finger:
+			# Measure movement from this finger's own last position. Godot's web build
+			# computes sd.relative against whichever finger last used the same slot in the
+			# browser's changedTouches list, so a dab tap with the other thumb would make the
+			# steering finger's next drag look like a huge jump.
+			drag_delta += sd.position - finger_pos
 			finger_pos = sd.position
 			screen_pos = sd.position + touch_offset
-			drag_delta += sd.relative
 			return true
 	elif event is InputEventKey:
 		var k := event as InputEventKey
