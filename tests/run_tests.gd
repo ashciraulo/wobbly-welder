@@ -14,6 +14,7 @@ func _init() -> void:
 	test_job2_weldable()
 	test_cold_dab()
 	test_input_skip()
+	test_two_thumbs()
 	test_rhythm_track()
 	test_endless_weave()
 	print("\n%s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
@@ -341,3 +342,49 @@ func test_endless_weave() -> void:
 	for i in range(100, 120):
 		drift.wet(i * 3.0, 40.0, ne)
 	check(not drift.top_wet(359.0, ns), "drifting off a narrow joint shows within 30 px of travel")
+
+
+func _touch(index: int, pos: Vector2, pressed: bool) -> InputEventScreenTouch:
+	var e := InputEventScreenTouch.new()
+	e.index = index
+	e.position = pos
+	e.pressed = pressed
+	return e
+
+
+func _drag(index: int, pos: Vector2, relative: Vector2) -> InputEventScreenDrag:
+	var e := InputEventScreenDrag.new()
+	e.index = index
+	e.position = pos
+	e.relative = relative
+	return e
+
+
+func test_two_thumbs() -> void:
+	print("two thumbs (endless touch)")
+	# Endless layout on a 1280x720 screen: steer on the right 60%, dab on the left.
+	var p := PointerInput.new()
+	p.play_rect = Rect2(512, 0, 768, 720)
+	p.dab_zone = Rect2(0, 100, 512, 620)
+	p.dab_enabled = true
+	p.touch_offset = Vector2.ZERO
+	var dabs := [0]
+	p.dab_pressed.connect(func(): dabs[0] += 1)
+	# Steering thumb goes down and drags 30 px.
+	p.handle(_touch(0, Vector2(1000, 360), true))
+	p.handle(_drag(0, Vector2(1000, 390), Vector2(0, 30)))
+	check(is_equal_approx(p.consume_delta().y, 30.0), "steering drag moves the torch")
+	# Dab thumb taps on the left while steering is held.
+	p.handle(_touch(1, Vector2(150, 600), true))
+	p.handle(_touch(1, Vector2(150, 600), false))
+	check(dabs[0] == 1, "left tap dabs")
+	check(p.active and p.is_touch and p.finger_pos == Vector2(1000, 390), "dab tap leaves the steering finger alone")
+	check(p.consume_delta() == Vector2.ZERO, "dab tap adds no steering movement")
+	# Godot's web build measures relative against the dab touch's slot, so the next
+	# steering drag reports a huge bogus relative. Only the real 4 px move must count.
+	p.handle(_drag(0, Vector2(1000, 394), Vector2(1000, 394) - Vector2(150, 600)))
+	check(is_equal_approx(p.consume_delta().y, 4.0), "steering after a dab moves only by the real finger motion")
+	# Dab finger sliding around doesn't steer either.
+	p.handle(_touch(1, Vector2(160, 500), true))
+	p.handle(_drag(1, Vector2(170, 300), Vector2(10, -200)))
+	check(p.consume_delta() == Vector2.ZERO and p.finger_pos == Vector2(1000, 394), "dab finger drag doesn't steer")
