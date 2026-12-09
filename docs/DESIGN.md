@@ -91,14 +91,16 @@ The player works through three stages. They can move on whenever they like; anyt
 
 Later systems: fit-up and tacking, amperage pedal (second axis for heat), tungsten contamination (dip the tungsten = regrind it), upgrades (better grinder discs, bigger cup).
 
-### 4.2 Endless rhythm weld
+### 4.2 Endless weld
 
-- No prep or clean; just a joint that scrolls toward the torch.
-- **Steer:** mouse X or thumb drag moves the torch side to side to follow a meandering joint.
+Not a rhythm game: there is no beat or tempo. The Guitar Hero comparison is only about "markers arrive, you react".
+
+- Side-on (horizontal) view, no prep or clean. The torch sits on the right of the screen and the joint scrolls in from the left.
+- **Steer:** right thumb drags up/down (or move the mouse up/down) to keep the puddle on a wandering joint.
 - **Wide sections** need a weave: the puddle has to touch both edges.
-- **Filler dabs** are notes on a Guitar-Hero-style track. Tap in time: Perfect / Good / Miss.
-- The tempo and travel speed slowly ramp up.
-- A **bead quality** meter drains on misses, stray taps, and drifting off the joint; refills on perfect hits. At zero the run ends.
+- **Filler markers sit on the joint itself** where metal is needed. They bunch up where the gap is wide (more filler), spread out and sometimes vanish on tight sections, and travel speed surges and eases, so the timing is never regular. Dab (left thumb on the DAB button, Space, or click) as each marker reaches the weld pool: Perfect / Good / Miss.
+- Travel speed slowly creeps up.
+- A **bead quality** meter drains on missed spots, stray blobs, and drifting off the joint; refills on perfect dabs. At zero the run ends.
 - Combo multiplier up to x4. High score saved.
 
 ### 4.3 Robot mode (planned, not built yet)

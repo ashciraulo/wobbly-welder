@@ -8,7 +8,7 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the full design.
 ## What's playable now
 
 - **Campaign, Job 1: Single-V butt joint.** Grind the bevels to the scribed line, wire wheel the clean zone, acetone and rag the oil, then TIG weld it with filler dabs. Scored out of 10,000 with a 1–3 star rating and a breakdown of every deduction.
-- **Endless Rhythm Weld (prototype).** Steer along a wandering joint, weave through wide gaps, and dab filler in time with the beat as the tempo climbs.
+- **Endless Weld (prototype).** Side-on view: steer along a wandering joint, weave through wide gaps, and dab filler as markers on the joint reach the weld pool. Spacing is irregular and travel speed creeps up.
 - Robot mode is designed but not built yet.
 
 ## Controls
@@ -26,7 +26,7 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the full design.
 
 ## Tests
 
-The simulation (bevel, cleaning, weld heat/fill, scoring, rhythm timing) is plain GDScript with no rendering, so it runs headless:
+The simulation (bevel, cleaning, weld heat/fill, scoring, dab timing) is plain GDScript with no rendering, so it runs headless:
 
 ```
 godot --headless --path . --import

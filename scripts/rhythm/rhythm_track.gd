@@ -6,6 +6,8 @@ extends RefCounted
 const NARROW := 16.0
 const WIDE := 84.0
 
+## Scales how far the joint wanders sideways (1 = full width).
+var amp_scale := 1.0
 var _path := FastNoiseLite.new()
 var _gap := FastNoiseLite.new()
 
@@ -15,22 +17,21 @@ func _init(seed: int) -> void:
 	_path.frequency = 0.0011
 	_path.fractal_octaves = 2
 	_gap.seed = seed + 1
-	_gap.frequency = 0.0035
+	_gap.frequency = 0.0025
 	_gap.fractal_octaves = 1
 
 
 ## Sideways offset of the joint centreline from the middle of the screen.
 func center_at(s: float) -> float:
 	var amp := 50.0 + minf(110.0, s / 60.0)
-	return _path.get_noise_1d(s) * amp * 1.8 + sin(s * 0.0035) * amp * 0.35
+	return (_path.get_noise_1d(s) * amp * 1.8 + sin(s * 0.0035) * amp * 0.35) * amp_scale
 
 
 ## Gap between the plates. Wide stretches need a weave.
 func gap_at(s: float) -> float:
-	if s < 900.0:
-		return NARROW
 	var v := _gap.get_noise_1d(s)
-	return lerpf(NARROW, WIDE, smoothstep(0.12, 0.28, v))
+	# No wide sections right at the start; ease them in.
+	return lerpf(NARROW, WIDE, smoothstep(0.04, 0.36, v) * smoothstep(700.0, 1300.0, s))
 
 
 func edges_at(s: float) -> Vector2:

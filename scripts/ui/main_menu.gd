@@ -47,7 +47,7 @@ func _ready() -> void:
 		GameState.current_level_id = "l1_vbutt"
 		GameState.goto("res://scenes/campaign_level.tscn"))
 	cards.add_child(camp)
-	var rhythm := _card("RHYTHM WELD", "Endless · tap to the beat", "rhythm", UIKit.TEAL, -1, "BEST %d" % GameState.get_high_score("rhythm"))
+	var rhythm := _card("ENDLESS WELD", "Steer, weave and dab", "rhythm", UIKit.TEAL, -1, "BEST %d" % GameState.get_high_score("rhythm"))
 	rhythm.pressed.connect(func(): GameState.goto("res://scenes/rhythm_mode.tscn"))
 	cards.add_child(rhythm)
 	var robot := _card("ROBOT MODE", "Coming soon", "robot", UIKit.PURPLE, -1, "LOCKED")
