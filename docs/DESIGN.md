@@ -66,6 +66,7 @@ The player works through three stages. They can move on whenever they like; anyt
 **Stage 3. TIG weld**
 - Hold to strike the arc; the auto-darkening helmet kicks in (screen darkens, puddle glows).
 - Heat builds where the torch dwells. Puddle forms once the metal is hot enough; puddle size grows with heat.
+- **Input buffer:** while the arc is on, the torch eases toward the pointer and never moves faster than 12 mm/s, and the puddle shrinks gradually rather than instantly. A jerky mouse or a thumb skipping on the screen therefore doesn't snuff the puddle, but racing ahead for real still starves it.
 - **Dab** the filler rod into the puddle to add metal. Each dab leaves a ripple: a good rhythm and steady travel give the classic stack of dimes.
 - Travel too fast: narrow, cold bead, lack of fusion at the toes. Too slow: wide, overheated, heat tint spreads, burn-through.
 - Arc on without filler: the puddle eats base metal (undercut / concave bead).

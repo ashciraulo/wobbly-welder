@@ -14,6 +14,10 @@ const BURN := 1.8             # beyond this: burn-through
 const DAB_VOLUME := 3.0       # fill units per dab (target fill is 1.0 per sample)
 const DAB_SIGMA := 1.0        # mm, spread of a dab along the joint
 const STRIKE_RANGE := 9.0     # mm from the centreline where the arc can be struck
+# Input buffering, so a jerky mouse or a thumb skipping on glass doesn't wreck the puddle.
+const FOLLOW_TIME := 0.08     # s, the torch eases toward the pointer over about this long
+const MAX_TRAVEL := 12.0      # mm/s, fastest the torch moves while the arc is on (good travel is ~2)
+const PUDDLE_FADE := 1.5      # heat/s, how fast the puddle can shrink (molten metal doesn't vanish instantly)
 
 var length: float
 var n: int
@@ -55,8 +59,16 @@ func can_strike(p: Vector2) -> bool:
 	return absf(p.y) <= STRIKE_RANGE and p.x >= -2.0 and p.x <= length + 2.0
 
 
-func step(dt: float, want_arc: bool, p: Vector2) -> void:
+## Advance by dt with the pointer at `aim`. While the arc stays on, the torch follows the
+## pointer smoothly and no faster than MAX_TRAVEL, so a sudden jump in the input becomes a
+## short, quick move rather than a teleport onto cold metal.
+func step(dt: float, want_arc: bool, aim: Vector2) -> void:
+	var p := aim
+	if arc_on and want_arc and dt > 0.0:
+		var eased := torch.lerp(aim, 1.0 - exp(-dt / FOLLOW_TIME))
+		p = torch.move_toward(eased, MAX_TRAVEL * dt)
 	torch = p
+	var was_on := arc_on
 	arc_on = want_arc and can_strike(p)
 	if arc_on:
 		arc_time += dt
@@ -70,7 +82,12 @@ func step(dt: float, want_arc: bool, p: Vector2) -> void:
 	var k := exp(-COOL * dt)
 	for i in n:
 		heat[i] *= k
-	puddle_heat = heat_at(p.x) if arc_on else 0.0
+	var local := heat_at(p.x) if arc_on else 0.0
+	# The puddle carries its heat along for a moment, so a quick move doesn't snuff it out.
+	if arc_on and was_on:
+		puddle_heat = maxf(local, puddle_heat - PUDDLE_FADE * dt)
+	else:
+		puddle_heat = local
 	puddle_radius = radius_for_heat(puddle_heat) if arc_on else 0.0
 	if puddle_radius > 0.0:
 		var r := puddle_radius

@@ -580,6 +580,8 @@ func _process(delta: float) -> void:
 				_use_tool(wp, delta)
 			Stage.WELD:
 				_weld_step(wp, delta)
+				if weld.arc_on:
+					view.tool_pos = weld.torch   # draw the torch where the arc actually is
 	elif stage == Stage.WELD or weld.arc_on:
 		weld.step(delta, false, wp)
 	for p: PlateSurface in plates:
@@ -641,7 +643,7 @@ func _weld_step(wp: Vector2, dt: float) -> void:
 		var molten := weld.is_molten()
 		Sfx.loop("arc", true, -10.0 if molten else -14.0, 1.0 + clampf(weld.puddle_heat - 1.0, -0.2, 0.3))
 		if molten and _rng.randf() < 0.2:
-			view.emit_sparks(wp, 1, Vector2.from_angle(_rng.randf() * TAU), PI, 20.0, UIKit.YELLOW)
+			view.emit_sparks(weld.torch, 1, Vector2.from_angle(_rng.randf() * TAU), PI, 20.0, UIKit.YELLOW)
 	else:
 		Sfx.loop("arc", false)
 

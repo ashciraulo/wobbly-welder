@@ -11,6 +11,7 @@ func _init() -> void:
 	test_good_weld_scores_three_stars()
 	test_sloppy_weld_scores_lower()
 	test_cold_dab()
+	test_input_skip()
 	test_rhythm_track()
 	test_endless_weave()
 	print("\n%s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
@@ -139,6 +140,37 @@ func test_cold_dab() -> void:
 		w.step(1.0 / 60.0, true, Vector2(10, 0))
 	check(w.dab(), "dab into molten puddle works")
 	check(w.cold_dabs == 1, "cold dab counted")
+
+
+func test_input_skip() -> void:
+	print("input skip")
+	# Steady weld, then the pointer skips 8 mm ahead for a moment (a jerky mouse or a thumb
+	# skipping on glass) and comes back to where the hand really is.
+	var w := WeldSim.new(100.0)
+	var dt := 1.0 / 60.0
+	var x := 10.0
+	for i in 40:
+		w.step(dt, true, Vector2(x, 0))
+	for i in 120:
+		x += 2.2 * dt
+		w.step(dt, true, Vector2(x, 0))
+	var before := w.puddle_radius
+	var min_r := INF
+	var max_step := 0.0
+	for i in 40:
+		x += 2.2 * dt
+		var aim := Vector2(x + (8.0 if i < 4 else 0.0), 0)
+		var prev := w.torch
+		w.step(dt, true, aim)
+		max_step = maxf(max_step, w.torch.distance_to(prev))
+		min_r = minf(min_r, w.puddle_radius)
+	check(max_step <= WeldSim.MAX_TRAVEL * dt + 0.001, "torch never jumps faster than MAX_TRAVEL")
+	check(min_r > before * 0.6, "puddle survives a skip (%.2f -> min %.2f mm)" % [before, min_r])
+	# Holding the pointer far ahead for a long time still starves the puddle: the buffer
+	# smooths blips, it doesn't make racing ahead free.
+	for i in 120:
+		w.step(dt, true, Vector2(x + 30.0 + i * 0.3, 0))
+	check(w.puddle_radius < before * 0.6, "racing ahead still shrinks the puddle")
 
 
 func test_rhythm_track() -> void:
