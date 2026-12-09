@@ -15,9 +15,12 @@ const DAB_VOLUME := 3.0       # fill units per dab (target fill is 1.0 per sampl
 const DAB_SIGMA := 1.0        # mm, spread of a dab along the joint
 const STRIKE_RANGE := 9.0     # mm from the centreline where the arc can be struck
 # Input buffering, so a jerky mouse or a thumb skipping on glass doesn't wreck the puddle.
-const FOLLOW_TIME := 0.08     # s, the torch eases toward the pointer over about this long
-const MAX_TRAVEL := 12.0      # mm/s, fastest the torch moves while the arc is on (good travel is ~2)
-const PUDDLE_FADE := 1.5      # heat/s, how fast the puddle can shrink (molten metal doesn't vanish instantly)
+const FOLLOW_TIME := 0.08     # s, along the joint the torch eases toward the pointer over about this long
+const FOLLOW_TIME_Y := 0.03   # s, across the joint it follows almost directly, so weaving still works
+const MAX_TRAVEL := 12.0      # mm/s, fastest the torch travels along the joint while the arc is on (good travel is ~2)
+const JUMP_DIST := 8.0        # mm: if the pointer stays this far ahead or behind the torch...
+const JUMP_TIME := 0.12       # s: ...for this long, it's a deliberate move, so the torch goes straight there
+const PUDDLE_FADE := 1.5      # heat/s, how fast the drawn puddle can shrink (molten metal doesn't vanish instantly)
 
 var length: float
 var n: int
@@ -34,8 +37,11 @@ var arc_time := 0.0
 
 var arc_on := false
 var torch := Vector2.ZERO
-var puddle_heat := 0.0
+var puddle_heat := 0.0          # heat of the metal under the arc: drives fusion, dabs and the HUD
 var puddle_radius := 0.0
+var shown_radius := 0.0         # the puddle as drawn: shrinks gradually, purely visual
+var _shown_heat := 0.0
+var _far_time := 0.0
 
 
 func _init(p_length: float) -> void:
@@ -65,8 +71,13 @@ func can_strike(p: Vector2) -> bool:
 func step(dt: float, want_arc: bool, aim: Vector2) -> void:
 	var p := aim
 	if arc_on and want_arc and dt > 0.0:
-		var eased := torch.lerp(aim, 1.0 - exp(-dt / FOLLOW_TIME))
-		p = torch.move_toward(eased, MAX_TRAVEL * dt)
+		_far_time = _far_time + dt if absf(aim.x - torch.x) > JUMP_DIST else 0.0
+		if _far_time <= JUMP_TIME:
+			var ex := lerpf(torch.x, aim.x, 1.0 - exp(-dt / FOLLOW_TIME))
+			var step_x := clampf(ex - torch.x, -MAX_TRAVEL * dt, MAX_TRAVEL * dt)
+			p = Vector2(torch.x + step_x, lerpf(torch.y, aim.y, 1.0 - exp(-dt / FOLLOW_TIME_Y)))
+	else:
+		_far_time = 0.0
 	torch = p
 	var was_on := arc_on
 	arc_on = want_arc and can_strike(p)
@@ -82,13 +93,14 @@ func step(dt: float, want_arc: bool, aim: Vector2) -> void:
 	var k := exp(-COOL * dt)
 	for i in n:
 		heat[i] *= k
-	var local := heat_at(p.x) if arc_on else 0.0
-	# The puddle carries its heat along for a moment, so a quick move doesn't snuff it out.
-	if arc_on and was_on:
-		puddle_heat = maxf(local, puddle_heat - PUDDLE_FADE * dt)
-	else:
-		puddle_heat = local
+	puddle_heat = heat_at(p.x) if arc_on else 0.0
 	puddle_radius = radius_for_heat(puddle_heat) if arc_on else 0.0
+	# The drawn puddle eases down rather than blinking out.
+	if arc_on and was_on:
+		_shown_heat = maxf(puddle_heat, _shown_heat - PUDDLE_FADE * dt)
+	else:
+		_shown_heat = puddle_heat
+	shown_radius = radius_for_heat(_shown_heat) if arc_on else 0.0
 	if puddle_radius > 0.0:
 		var r := puddle_radius
 		var i0 := maxi(0, int(ceil((p.x - r) / SAMPLE)))

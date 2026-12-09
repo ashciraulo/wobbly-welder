@@ -467,8 +467,8 @@ func _draw_puddle() -> void:
 	var p := weld.torch
 	var flicker := 0.85 + 0.15 * sin(_time * 53.0) * sin(_time * 31.0)
 	DrawUtil.glow(_ci, p, 24.0 * flicker, Color(1.0, 0.55, 0.2, 0.42))
-	if weld.puddle_radius > 0.0:
-		var r := weld.puddle_radius
+	if weld.shown_radius > 0.0:
+		var r := weld.shown_radius
 		_ci.draw_circle(p, r, Color(1.0, 0.62, 0.25, 0.95))
 		_ci.draw_circle(p, r * 0.78, Color(1.0, 0.86, 0.55))
 		_ci.draw_circle(p + Vector2(-r * 0.2, -r * 0.2), r * 0.4, Color(1, 1, 0.92))

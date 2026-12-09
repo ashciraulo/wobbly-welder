@@ -636,8 +636,19 @@ func _use_tool(wp: Vector2, dt: float) -> void:
 			Sfx.loop("rag", moving, -8.0)
 
 
+## A thumb skipping across glass lifts for a frame or two. Keep the arc going through a lift
+## this short, so touching down again carries on the same puddle.
+const ARC_GRACE := 0.12
+var _arc_grace := 0.0
+
+
 func _weld_step(wp: Vector2, dt: float) -> void:
 	var want := input.active and tool == T.TORCH
+	if want:
+		_arc_grace = ARC_GRACE
+	else:
+		_arc_grace -= dt
+		want = tool == T.TORCH and weld.arc_on and _arc_grace > 0.0
 	weld.step(dt, want, wp)
 	if weld.arc_on:
 		var molten := weld.is_molten()

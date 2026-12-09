@@ -166,11 +166,28 @@ func test_input_skip() -> void:
 		min_r = minf(min_r, w.puddle_radius)
 	check(max_step <= WeldSim.MAX_TRAVEL * dt + 0.001, "torch never jumps faster than MAX_TRAVEL")
 	check(min_r > before * 0.6, "puddle survives a skip (%.2f -> min %.2f mm)" % [before, min_r])
-	# Holding the pointer far ahead for a long time still starves the puddle: the buffer
-	# smooths blips, it doesn't make racing ahead free.
-	for i in 120:
-		w.step(dt, true, Vector2(x + 30.0 + i * 0.3, 0))
-	check(w.puddle_radius < before * 0.6, "racing ahead still shrinks the puddle")
+	# Moving the pointer well away on purpose: the torch goes there promptly, and a dab on
+	# that cold metal is a cold dab (no free filler from the buffer).
+	var cold_before := w.cold_dabs
+	var target := Vector2(x + 30.0, 0)
+	var t := 0.0
+	while w.torch.distance_to(target) > 0.5 and t < 2.0:
+		w.step(dt, true, target)
+		t += dt
+	check(t < 0.3, "a deliberate 30 mm move arrives promptly (%.2f s)" % t)
+	w.dab()
+	check(w.cold_dabs == cold_before + 1, "dab on metal the arc just reached is cold")
+	# Weaving across the joint isn't flattened by the buffer.
+	var wv := WeldSim.new(100.0)
+	for i in 40:
+		wv.step(dt, true, Vector2(20, 0))
+	var peak := 0.0
+	for i in 180:
+		var tt := i * dt
+		wv.step(dt, true, Vector2(20.0 + tt * 2.0, 4.0 * sin(tt * TAU * 1.5)))
+		if i > 60:
+			peak = maxf(peak, absf(wv.torch.y))
+	check(peak > 3.4, "a 1.5 Hz +/-4 mm weave keeps most of its swing (%.2f mm)" % peak)
 
 
 func test_rhythm_track() -> void:
