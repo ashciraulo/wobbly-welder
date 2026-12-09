@@ -1,0 +1,205 @@
+extends Control
+## Title screen: big wobbly title, three mode cards, sparks everywhere.
+
+var _t := 0.0
+var _title: Label
+var _sparks: Array[Dictionary] = []
+var _rng := RandomNumberGenerator.new()
+var _sound_btn: HudWidgets.IconButton
+
+
+func _ready() -> void:
+	theme = UIKit.theme()
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_rng.randomize()
+
+	var col := VBoxContainer.new()
+	col.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 10)
+	col.offset_bottom = -70
+	add_child(col)
+
+	_title = UIKit.title("WOBBLY WELDER", 110, UIKit.YELLOW, HORIZONTAL_ALIGNMENT_CENTER)
+	_title.add_theme_constant_override("outline_size", 22)
+	_title.add_theme_constant_override("shadow_offset_y", 10)
+	_title.add_theme_color_override("font_shadow_color", Color(0.05, 0, 0.12, 0.7))
+	col.add_child(_title)
+
+	var tag := PanelContainer.new()
+	tag.add_theme_stylebox_override("panel", UIKit.pill_box(UIKit.PINK))
+	tag.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	tag.add_child(UIKit.title("PREP IT  ·  CLEAN IT  ·  STACK THOSE DIMES", 22, Color.WHITE))
+	col.add_child(tag)
+
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 26)
+	col.add_child(gap)
+
+	var cards := HBoxContainer.new()
+	cards.alignment = BoxContainer.ALIGNMENT_CENTER
+	cards.add_theme_constant_override("separation", 28)
+	col.add_child(cards)
+
+	var best := GameState.get_best("l1_vbutt")
+	var camp := _card("CAMPAIGN", "Job 1: Single-V butt", "campaign", UIKit.ORANGE, best.stars, "")
+	camp.pressed.connect(func():
+		GameState.current_level_id = "l1_vbutt"
+		GameState.goto("res://scenes/campaign_level.tscn"))
+	cards.add_child(camp)
+	var rhythm := _card("ENDLESS WELD", "Steer, weave and dab", "rhythm", UIKit.TEAL, -1, "BEST %d" % GameState.get_high_score("rhythm"))
+	rhythm.pressed.connect(func(): GameState.goto("res://scenes/rhythm_mode.tscn"))
+	cards.add_child(rhythm)
+	var robot := _card("ROBOT MODE", "Coming soon", "robot", UIKit.PURPLE, -1, "LOCKED")
+	robot.disabled = true
+	cards.add_child(robot)
+
+	_sound_btn = HudWidgets.IconButton.new("sound_off" if Sfx.muted else "sound_on", 70.0, UIKit.PURPLE)
+	_sound_btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_sound_btn.offset_left = -92
+	_sound_btn.offset_top = 14
+	_sound_btn.pressed.connect(func():
+		Sfx.muted = not Sfx.muted
+		_sound_btn.icon_kind = "sound_off" if Sfx.muted else "sound_on")
+	add_child(_sound_btn)
+
+	if not OS.has_feature("web") and not OS.has_feature("mobile"):
+		var quit := UIKit.button("QUIT", Vector2(130, 60), 22, UIKit.NIGHT_2)
+		quit.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		quit.position = Vector2(18, 18)
+		quit.pressed.connect(func(): get_tree().quit())
+		add_child(quit)
+
+
+func _card(title: String, sub: String, icon: String, color: Color, stars: int, extra: String) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(290, 280)
+	b.focus_mode = Control.FOCUS_NONE
+	UIKit.recolor(b, color)
+	b.add_theme_stylebox_override("disabled", UIKit.chunky_box(color.darkened(0.45)))
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.offset_top = 16
+	box.offset_bottom = -22
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(box)
+	var ic := IconBadge.new(icon, 120.0)
+	ic.locked = extra == "LOCKED"
+	ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(ic)
+	box.add_child(UIKit.title(title, 34, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER))
+	var s := UIKit.label(sub, 18, Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
+	box.add_child(s)
+	if stars >= 0:
+		var sr := StarRow.new(stars, 30.0)
+		sr.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		box.add_child(sr)
+	elif extra != "":
+		box.add_child(UIKit.title(extra, 24, UIKit.YELLOW if extra != "LOCKED" else Color(1, 1, 1, 0.5), HORIZONTAL_ALIGNMENT_CENTER))
+	# Hover wobble.
+	b.mouse_entered.connect(func():
+		b.pivot_offset = b.size * 0.5
+		b.create_tween().tween_property(b, "scale", Vector2(1.05, 1.05), 0.12).set_trans(Tween.TRANS_BACK))
+	b.mouse_exited.connect(func(): b.create_tween().tween_property(b, "scale", Vector2.ONE, 0.12))
+	return b
+
+
+func _process(delta: float) -> void:
+	_t += delta
+	if _title:
+		_title.pivot_offset = _title.size * 0.5
+		_title.rotation = sin(_t * 1.7) * 0.025
+		var sc := 1.0 + sin(_t * 2.3) * 0.015
+		_title.scale = Vector2(sc, sc)
+	# Sparks shower up from the bead at the bottom.
+	var head := fmod(_t * 110.0, size.x + 240.0)
+	if head < size.x:
+		for i in 3:
+			_sparks.append({
+				"p": Vector2(head, size.y - 62), "v": Vector2(_rng.randf_range(-160, 160), _rng.randf_range(-420, -120)),
+				"life": _rng.randf_range(0.5, 1.2), "c": [UIKit.YELLOW, UIKit.ORANGE, Color.WHITE][_rng.randi() % 3],
+			})
+	for i in range(_sparks.size() - 1, -1, -1):
+		var sp := _sparks[i]
+		sp.life -= delta
+		if sp.life <= 0.0:
+			_sparks.remove_at(i)
+			continue
+		sp.v += Vector2(0, 520) * delta
+		sp.p += sp.v * delta
+	queue_redraw()
+
+
+func _draw() -> void:
+	var sz := size
+	# Sunset-in-the-workshop gradient.
+	var top := Color("1b1040")
+	var mid := Color("4a1f6e")
+	var bottom := Color("c2410c")
+	var bands := 24
+	for i in bands:
+		var f := float(i) / bands
+		var c := top.lerp(mid, f * 2.0) if f < 0.5 else mid.lerp(bottom, (f - 0.5) * 2.0)
+		draw_rect(Rect2(0, sz.y * f, sz.x, sz.y / bands + 1), c)
+	# Soft glow and floating dots.
+	for k in 5:
+		draw_circle(Vector2(sz.x * 0.5, sz.y * 0.3), 420 - k * 70, Color(1, 0.6, 0.3, 0.035))
+	for k in 30:
+		var x := fmod(k * 137.0 + _t * (8 + k % 5 * 3), sz.x)
+		var y := fmod(k * 91.0 - _t * (10 + k % 7 * 4), sz.y)
+		if y < 0:
+			y += sz.y
+		draw_circle(Vector2(x, y), 2 + k % 3, Color(1, 0.85, 0.6, 0.12))
+	# The bead strip at the bottom.
+	var y0 := sz.y - 62.0
+	draw_rect(Rect2(0, y0 - 44, sz.x, 40), Color("8b93ab"))
+	draw_rect(Rect2(0, y0 + 4, sz.x, 40), Color("8b93ab"))
+	draw_rect(Rect2(0, y0 - 44, sz.x, 6), Color("b9c0d4"))
+	draw_rect(Rect2(0, y0 + 4, sz.x, 6), Color("b9c0d4"))
+	draw_rect(Rect2(0, y0 - 4, sz.x, 8), Color("1a1030"))
+	var head := fmod(_t * 110.0, sz.x + 240.0)
+	var x := 0.0
+	while x < head and x < sz.x:
+		var p := Vector2(x, y0)
+		draw_circle(p, 17, Color("c98a3a"))
+		draw_circle(p + Vector2(1, 0), 14, Color("d9dbe3"))
+		draw_arc(p, 15, PI * 0.5, PI * 1.5, 12, Color("6b6f80"), 2.0)
+		draw_circle(p + Vector2(-3, -5), 4, Color(1, 1, 1, 0.6))
+		x += 13.0
+	if head < sz.x:
+		var hp := Vector2(head, y0)
+		for k in 7:
+			draw_circle(hp, 20.0 + k * 20.0, Color(1.0, 0.55, 0.2, 0.07))
+		draw_circle(hp, 16, Color(1.0, 0.85, 0.55))
+		draw_circle(hp, 8, Color.WHITE)
+	for sp in _sparks:
+		var c: Color = sp.c
+		c.a = clampf(sp.life * 2.0, 0, 1)
+		draw_line(sp.p, sp.p - sp.v * 0.03, c, 3.0)
+
+
+## Icon in a round badge, for the mode cards.
+class IconBadge:
+	extends Control
+	var kind := ""
+	var locked := false
+	var _t := 0.0
+
+	func _init(p_kind: String, p_size: float) -> void:
+		kind = p_kind
+		custom_minimum_size = Vector2(p_size, p_size)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _process(delta: float) -> void:
+		_t += delta
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.46
+		draw_circle(c, r + 5, UIKit.INK)
+		draw_circle(c, r, Color(1, 1, 1, 0.22))
+		GameIcons.draw(self, kind, c + Vector2(0, sin(_t * 3.0) * 3.0), r * 1.5, _t)
+		if locked:
+			GameIcons.draw(self, "lock", c + Vector2(r * 0.6, r * 0.6), r * 0.8)

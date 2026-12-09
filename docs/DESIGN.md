@@ -1,0 +1,135 @@
+# Wobbly Welder: Design Doc
+
+A calm, tactile welding game in the spirit of PowerWash Simulator. The joy is in
+watching a messy, mill-scaled pair of plates turn into a clean joint with a neat
+"stack of dimes" TIG bead, and in getting a better score each time.
+
+Status: living document. Sections marked **(open question)** need a decision from Ash.
+
+---
+
+## 1. Platforms and tech
+
+| Target | How |
+| --- | --- |
+| Steam (Windows / macOS / Linux) | Godot desktop export |
+| itch.io | HTML5 (web) build + desktop zips |
+| Android / iOS | Godot mobile export (landscape) |
+
+- **Engine:** Godot 4.7, GDScript only (keeps the web export simple, no C#).
+- **Renderer:** GL Compatibility on every platform, so web, low-end phones and desktop all look the same.
+- **Base resolution:** 1280x720, `canvas_items` stretch with `expand` aspect so wide phones just see more bench.
+- **Art:** procedural for now (drawn with `_draw()` and generated images). No external assets needed to play.
+- **Audio:** procedural (generated noise loops for the arc, grinder, wire wheel, spray, rod dabs). Real recordings can replace them later.
+
+## 2. Camera / view
+
+2D top-down view of the plates lying on the welding bench. **(open question: 2D top-down vs 3D first-person; building 2D for now.)**
+
+## 3. Controls (touch + mouse from day one)
+
+| Action | Mouse / keyboard | Touch |
+| --- | --- | --- |
+| Use tool (grind, wire wheel, spray, wipe, strike arc) | Hold left mouse and drag | Hold one finger and drag. The tool sits a little above the finger so you can see it |
+| Dab filler rod (TIG) / rhythm tap | `Space`, right mouse button | Tap the big **DAB** button with the other thumb |
+| Pick tool | `1`–`5` or toolbar buttons | Toolbar buttons |
+| Next stage | `Enter` or **Next** button | **Next** button |
+| Pause / back | `Esc` | Back button |
+
+Rule of thumb: one hand steers, the other hand feeds filler. This is the same in campaign welding and in rhythm mode, so skills carry over.
+
+## 4. Game modes
+
+### 4.1 Campaign (the core)
+
+Each level is a job card:
+
+- **Joint:** e.g. single-V butt, square butt, T-joint fillet, lap, outside corner, pipe (later).
+- **Material and thickness:** mild steel 6 mm, stainless 3 mm, aluminium 4 mm...
+- **Prep spec:** bevel angle, root face (land), root gap.
+- **Weld spec:** weld size / cap width, reinforcement height, number of passes.
+
+The player works through three stages. They can move on whenever they like; anything left undone costs points.
+
+**Stage 1. Prep (grinder)**
+- A scribed guide line shows where the bevel should end.
+- Hold and drag the grinder along the plate edge. Ground cells turn to bright, shiny steel, with sparks and a whine.
+- The bevel width on the plate face sets the bevel angle: `angle = atan(width / bevel height)`. The HUD shows the live angle under the grinder and the average.
+- Score: every bit of the edge beveled, angle within tolerance, no gouging past the line.
+
+**Stage 2. Clean**
+- **Wire wheel:** strips mill scale and rust inside the clean zone (marked with chalk lines, ~15 mm each side of the joint). Satisfying grey-to-silver reveal.
+- **Acetone:** spray to wet oily spots. Wet areas slowly evaporate.
+- **Rag:** wipe wet areas to lift oil. Wiping dry oil does nothing, so the player has to spray then wipe.
+- Score: % of zone free of scale, % of oil removed.
+
+**Stage 3. TIG weld**
+- Hold to strike the arc; the auto-darkening helmet kicks in (screen darkens, puddle glows).
+- Heat builds where the torch dwells. Puddle forms once the metal is hot enough; puddle size grows with heat.
+- **Dab** the filler rod into the puddle to add metal. Each dab leaves a ripple: a good rhythm and steady travel give the classic stack of dimes.
+- Travel too fast: narrow, cold bead, lack of fusion at the toes. Too slow: wide, overheated, heat tint spreads, burn-through.
+- Arc on without filler: the puddle eats base metal (undercut / concave bead).
+- Dabbing a cold puddle: rod sticks, no metal added, penalty.
+- Wide joints need a **weave** so the puddle wets both toes.
+- Score: full length welded, both toes fused, right amount of filler (weld size), consistent ripple spacing, heat control.
+
+**Scoring and stars**
+- Every level has a max score (level 1: 10,000) split across Prep, Clean and Weld.
+- Imperfections deduct points and are listed on the results screen ("Bevel 4° too steep on left plate", "12 mm of undercut", etc.).
+- Stars: ★ 50%, ★★ 75%, ★★★ 90% of max. Best score and stars saved per level.
+
+**Level progression ideas**
+
+| # | Job | New idea it teaches |
+| --- | --- | --- |
+| 1 | Single-V butt, 6 mm mild steel, 30° bevel | All three stages, no weave needed |
+| 2 | Square butt, 3 mm stainless | Thin metal: heat control, heat tint, burn-through |
+| 3 | Single-V butt, 10 mm mild steel, wide gap | Weaving |
+| 4 | T-joint fillet | Torch angle, leg length |
+| 5 | Aluminium lap joint | Cleaning matters more (oxide), faster puddle |
+| 6+ | Multi-pass (root, fill, cap), pipe, positional (vertical/overhead) | Advanced |
+
+Later systems: fit-up and tacking, amperage pedal (second axis for heat), tungsten contamination (dip the tungsten = regrind it), upgrades (better grinder discs, bigger cup).
+
+### 4.2 Endless weld
+
+Not a rhythm game: there is no beat or tempo. The Guitar Hero comparison is only about "markers arrive, you react".
+
+- Side-on (horizontal) view, no prep or clean. The torch sits on the right of the screen and the joint scrolls in from the left.
+- **Steer:** right thumb drags up/down (or move the mouse up/down) to keep the puddle on a wandering joint.
+- **Wide sections** need a weave: the puddle has to touch both edges.
+- **Filler markers sit on the joint itself** where metal is needed. They bunch up where the gap is wide (more filler), spread out and sometimes vanish on tight sections, and travel speed surges and eases, so the timing is never regular. Dab (left thumb on the DAB button, Space, or click) as each marker reaches the weld pool: Perfect / Good / Miss.
+- Travel speed slowly creeps up.
+- A **bead quality** meter drains on missed spots, stray blobs, and drifting off the joint; refills on perfect dabs. At zero the run ends.
+- Combo multiplier up to x4. High score saved.
+
+### 4.3 Robot mode (planned, not built yet)
+
+- A welding robot travels along a long joint at a steady speed.
+- Defects (rust, oil, spatter, mill scale, tack bumps) appear on the joint ahead of it.
+- The player switches tools to fix each defect before the robot reaches it. Each defect needs the right tool (grinder for tacks/spatter, wire wheel for rust, acetone + rag for oil).
+- Defects that reach the robot cause a weld flaw; three flaws ends the run.
+- Travel speed and defect rate increase over time. Goal: high score.
+
+## 5. Code layout
+
+```
+project.godot
+scenes/                 tiny .tscn files that just attach a root script
+scripts/autoload/       GameState (save data, level list), Sfx (procedural sounds)
+scripts/core/           shared helpers (input, surface grids)
+scripts/campaign/       level data, plate surface sim, weld sim, scoring, level scene
+scripts/rhythm/         endless rhythm mode
+scripts/ui/             menus, results
+tests/                  headless logic tests: godot --headless --script res://tests/run_tests.gd
+docs/                   this doc
+```
+
+The simulation (surface cells, weld samples, scoring) is plain GDScript classes with no rendering, so it can be unit tested headless and tuned without the UI.
+
+## 6. Open questions for Ash
+
+1. 2D top-down (current) vs 3D first-person.
+2. Should tools be locked per stage (current: prep → clean → weld) or all available at once like a sandbox?
+3. Realism level: TIG uses a hand-fed filler rod, not wire feed. The game says "dab filler". OK?
+4. Monetisation / pricing model per platform (affects mobile UI: ads? one-off purchase?).
