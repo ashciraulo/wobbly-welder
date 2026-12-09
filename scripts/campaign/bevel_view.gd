@@ -13,10 +13,14 @@ const GROUND := Color("eef1f7")
 const DISC_R := 9.0          # drawn disc radius in grinder units (stylised, much smaller than a real 115 mm disc)
 const GRINDER_SCALE := 0.55  # the grinder is drawn smaller than the plates so it never hides the cut
 const AIM_TIME := 0.06       # s, smoothing on the grinder tilt so a jittery hand doesn't facet the face
+const SETTLE_TIME := 0.15    # s after pressing before the disc bites, so you see the tilt first (touch has no hover)
 
 var level: Dictionary
 var bevels: Array = []       # [left, right] BevelGrind
-var show_guides := false     # tutorial: target line and live angle
+var show_guides := false:    # tutorial: target line and live angle
+	set(v):
+		show_guides = v
+		queue_redraw()
 var active := false          # grinding right now
 var aim_side := 0            # which plate the pointer is over: 0 left, 1 right
 var aim_angle := 30.0        # smoothed tilt of the disc from vertical, degrees
@@ -25,6 +29,7 @@ var px_per_mm := 30.0
 var origin := Vector2.ZERO   # screen position of the gap centre at bench height
 
 var _grinder_layer: Painter
+var _hold_time := 0.0
 var _particles: Array[Dictionary] = []
 var _time := 0.0
 var _spin := 0.0
@@ -68,14 +73,18 @@ func update(dt: float, screen_p: Vector2, holding: bool) -> float:
 	_time += dt
 	_spin += dt * (40.0 if holding else 0.0)
 	var want := angle_for_pointer(screen_p)
-	if want.side != aim_side:
+	var pressed_now := holding and not active
+	if pressed_now or (not holding and want.side != aim_side):
+		# A fresh press (or hovering over the other plate) snaps the aim; while holding,
+		# the plate you started on stays locked even if the pointer strays across the gap.
 		aim_side = want.side
 		aim_angle = want.angle
-	else:
+	elif want.side == aim_side:
 		aim_angle = lerpf(aim_angle, want.angle, 1.0 - exp(-dt / AIM_TIME))
 	active = holding
+	_hold_time = _hold_time + dt if holding else 0.0
 	var removed := 0.0
-	if holding:
+	if holding and _hold_time >= SETTLE_TIME:
 		var b: BevelGrind = bevels[aim_side]
 		removed = b.grind(aim_angle, dt)
 		if removed > 0.0:
@@ -88,7 +97,9 @@ func update(dt: float, screen_p: Vector2, holding: bool) -> float:
 			continue
 		p.vel += Vector2(0, 900) * dt
 		p.pos += p.vel * dt
-	queue_redraw()
+	# The plates only change when metal comes off; the grinder and sparks move every frame.
+	if removed > 0.0:
+		queue_redraw()
 	_grinder_layer.queue_redraw()
 	return removed
 
@@ -132,10 +143,6 @@ func _draw() -> void:
 		_draw_plate(side)
 	if show_guides:
 		_draw_guides()
-	for p in _particles:
-		var c: Color = p.color
-		c.a = clampf(p.life * 4.0, 0.0, 1.0)
-		draw_line(p.pos, p.pos - p.vel * 0.02, c, 3.0)
 	# Captions under each plate.
 	for side in 2:
 		var b: BevelGrind = bevels[side]
@@ -181,11 +188,12 @@ func _draw_plate(side: int) -> void:
 	draw_polygon(PackedVector2Array([r.position, r.position + Vector2(r.size.x, 0), r.end, Vector2(r.position.x, r.end.y)]),
 		PackedColorArray([STEEL.lightened(0.15), STEEL.lightened(0.15), STEEL_DARK, STEEL_DARK]))
 	# Surface: dark mill scale on the untouched top, bright where it's been ground.
-	for i in range(0, b.n - 1):
-		var a := to_screen(side, Vector2(b.x_of(i), b.h[i]))
-		var c := to_screen(side, Vector2(b.x_of(i + 1), b.h[i + 1]))
-		var ground := b.h[i] < t - 0.02
-		draw_line(a, c, GROUND if ground else SCALE, 5.0 if ground else 7.0)
+	var surf := PackedVector2Array()
+	var surf_cols := PackedColorArray()
+	for i in b.n:
+		surf.append(to_screen(side, Vector2(b.x_of(i), b.h[i])))
+		surf_cols.append(GROUND if b.h[i] < t - 0.02 else SCALE)
+	draw_polyline_colors(surf, surf_cols, 6.0)
 	draw_line(Vector2(r.position.x, r.position.y + 2), Vector2(r.end.x, r.position.y + 2), SCALE, 7.0)
 	# Root face: a short bright tick so the land is easy to judge.
 	var land_top := to_screen(side, Vector2(0, b.land()))
@@ -220,6 +228,10 @@ func _dashed(a: Vector2, b: Vector2, col: Color, w: float) -> void:
 ## back half, the gear head on top of the spindle, and the motor body running parallel to
 ## the disc, with the side handle stub and a trigger switch.
 func _draw_grinder(ci: Painter) -> void:
+	for p in _particles:
+		var pc: Color = p.color
+		pc.a = clampf(p.life * 4.0, 0.0, 1.0)
+		ci.draw_line(p.pos, p.pos - p.vel * 0.02, pc, 3.0)
 	if not pointer_visible and not active:
 		return
 	var b: BevelGrind = bevels[aim_side]

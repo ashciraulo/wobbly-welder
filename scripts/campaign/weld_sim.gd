@@ -22,7 +22,7 @@ const JUMP_DIST := 8.0        # mm: if the pointer stays this far ahead or behin
 const JUMP_TIME := 0.12       # s: ...for this long, it's a deliberate move, so the torch goes straight there
 const POOL_TIME := 0.25       # s: the puddle is a blob of molten metal with its own heat, so it
                               # grows and shrinks over about this long instead of jumping with the torch
-const DAB_MIN_LOCAL := 0.35   # metal right under the arc must be at least this hot for a dab to take
+const DAB_MIN_LOCAL := MELT   # metal right under the arc must be molten for a dab to take
 
 var length: float
 var n: int
@@ -102,8 +102,10 @@ func step(dt: float, want_arc: bool, aim: Vector2) -> void:
 		puddle_heat = local_heat
 	puddle_radius = radius_for_heat(puddle_heat) if arc_on else 0.0
 	shown_radius = puddle_radius
-	if puddle_radius > 0.0:
-		var r := puddle_radius
+	# Fusion only reaches as far as the metal under the arc is actually melting.
+	var fuse_r := minf(puddle_radius, radius_for_heat(local_heat))
+	if fuse_r > 0.0:
+		var r := fuse_r
 		var i0 := maxi(0, int(ceil((p.x - r) / SAMPLE)))
 		var i1 := mini(n - 1, int(floor((p.x + r) / SAMPLE)))
 		for i in range(i0, i1 + 1):

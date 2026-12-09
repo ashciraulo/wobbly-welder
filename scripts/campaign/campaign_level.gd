@@ -399,10 +399,7 @@ func _apply_bevels() -> void:
 	for i in 2:
 		var b: BevelGrind = bevels[i]
 		var p: PlateSurface = plates[i]
-		var w := b.bevel_width() if b.is_ground() else 0.0
-		for cx in p.cols:
-			p.bevel_w[cx] = maxf(0.0, w + 0.12 * sin(cx * 0.05 + i * 2.0) * minf(w, 1.0)) if w > 0.0 else 0.0
-		p.repaint_all()
+		p.apply_bevel(b.bevel_width() if b.is_ground() else 0.0, i * 2.0)
 
 
 func _select_tool(t: int) -> void:

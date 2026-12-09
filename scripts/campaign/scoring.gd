@@ -91,7 +91,10 @@ static func bevel_quality(level: Dictionary, b: BevelGrind, name: String, notes:
 	var land := b.land()
 	var land_err := absf(land - want_land)
 	var s_land := 1.0 if land_err <= 0.3 else clampf(1.0 - (land_err - 0.3) / 1.0, 0.0, 1.0)
-	if land < want_land - 0.3:
+	if land < 0.4:
+		s_land = 0.0
+		notes.append("%s root face ground to a knife edge: that burns straight through. Stop before the disc reaches the bench" % name.capitalize())
+	elif land < want_land - 0.3:
 		notes.append("%s root face ground down to %.1f mm (want %.1f mm): stop sooner" % [name.capitalize(), land, want_land])
 	elif land > want_land + 0.3:
 		notes.append("%s root face left at %.1f mm (want %.1f mm): grind a little deeper" % [name.capitalize(), land, want_land])

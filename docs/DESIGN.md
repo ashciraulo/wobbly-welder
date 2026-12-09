@@ -53,7 +53,7 @@ The player works through three stages. They can move on whenever they like; anyt
 
 **Stage 1. Prep (angle grinder), seen end-on**
 - The view looks along the joint at the ends of both plates, so the bevel angle is something you see, not a number.
-- Point to tilt the angle grinder: the disc pivots at the root of the plate you're over. Hold to grind; the disc rides on the metal and cuts in steadily, with sparks and a whine.
+- Point to tilt the angle grinder: the disc pivots at the root of the plate you're over (12° to 55°). Hold to grind; after a moment to settle the aim, the disc rides on the metal and cuts in steadily, with sparks and a whine. The plate you started on stays locked until you let go.
 - Change the tilt mid-way and the face comes out faceted. Keep going too long and you grind away the root face (land).
 - When you move on, each plate's bevel carries over to the bench view as a bright ground band as wide as the bevel.
 - Score per plate: face angle within tolerance (55%), root face left at the spec (30%), flat face with no facets (15%). The results explain what to change ("too flat, hold the grinder more upright", "stop sooner").
@@ -69,7 +69,7 @@ The player works through three stages. They can move on whenever they like; anyt
 **Stage 3. TIG weld**
 - Hold to strike the arc; the auto-darkening helmet kicks in (screen darkens, puddle glows).
 - Heat builds where the torch dwells. Puddle forms once the metal is hot enough; puddle size grows with heat.
-- **Puddle and input buffer:** the puddle is a blob of molten metal with its own heat, so it grows and shrinks over about a quarter of a second instead of jumping with every flick of the pointer. While the arc is on, the torch also eases along the joint toward the pointer at no more than 10 mm/s, so a jerky mouse or a thumb skipping on the screen doesn't throw the arc onto cold metal. Across the joint it follows almost directly, so weaving still works. If the pointer stays more than 8 mm away for 0.12 s, that's a deliberate move and the torch goes straight there. A finger lift of up to 0.12 s keeps the arc going. The drawn puddle shrinks gradually, but fusion and dabs always use the real heat under the arc, so racing ahead still gives cold dabs.
+- **Puddle and input buffer:** the puddle is a blob of molten metal with its own heat, so it grows and shrinks over about a quarter of a second instead of jumping with every flick of the pointer. While the arc is on, the torch also eases along the joint toward the pointer at no more than 10 mm/s, so a jerky mouse or a thumb skipping on the screen doesn't throw the arc onto cold metal. Across the joint it follows almost directly, so weaving still works. If the pointer stays more than 8 mm away for 0.12 s, that's a deliberate move and the torch goes straight there. A finger lift of up to 0.12 s keeps the arc going. Dabs only take, and fusion only spreads, where the metal under the arc is actually molten, so racing ahead still gives cold dabs.
 - **Dab** the filler rod into the puddle to add metal. Each dab leaves a ripple: a good rhythm and steady travel give the classic stack of dimes.
 - Travel too fast: narrow, cold bead, lack of fusion at the toes. Too slow: wide, overheated, heat tint spreads, burn-through.
 - Arc on without filler: the puddle eats base metal (undercut / concave bead).
@@ -88,11 +88,11 @@ The player works through three stages. They can move on whenever they like; anyt
 | --- | --- | --- |
 | 1 | Single-V butt, 6 mm mild steel, 30° bevel (tutorial: guides and readouts) | All three stages, no weave needed |
 | 2 | Single-V butt, 8 mm mild steel, 35° bevel, 1.5 mm land (no guides) | Judge by eye; a slight weave helps |
-| 2 | Square butt, 3 mm stainless | Thin metal: heat control, heat tint, burn-through |
-| 3 | Single-V butt, 10 mm mild steel, wide gap | Weaving |
-| 4 | T-joint fillet | Torch angle, leg length |
-| 5 | Aluminium lap joint | Cleaning matters more (oxide), faster puddle |
-| 6+ | Multi-pass (root, fill, cap), pipe, positional (vertical/overhead) | Advanced |
+| 3 | Square butt, 3 mm stainless | Thin metal: heat control, heat tint, burn-through |
+| 4 | Single-V butt, 10 mm mild steel, wide gap | Weaving |
+| 5 | T-joint fillet | Torch angle, leg length |
+| 6 | Aluminium lap joint | Cleaning matters more (oxide), faster puddle |
+| 7+ | Multi-pass (root, fill, cap), pipe, positional (vertical/overhead) | Advanced |
 
 Later systems: fit-up and tacking, amperage pedal (second axis for heat), tungsten contamination (dip the tungsten = regrind it), upgrades (better grinder discs, bigger cup).
 

@@ -111,13 +111,13 @@ func test_end_on_bevel() -> void:
 	var notes: Array[String] = []
 	check(CampaignScoring.bevel_quality(level, good, "left", notes) > 0.95, "good bevel scores full marks")
 	var wobbly := BevelGrind.new(level.thickness)
-	grind_to_land(wobbly, func(t): return 40.0 if t < 1.9 else 22.0, level.land)
+	grind_to_land(wobbly, func(t): return 40.0 if t < 2.8 else 22.0, level.land)
 	var wn: Array[String] = []
 	var wq := CampaignScoring.bevel_quality(level, wobbly, "left", wn)
 	check(wobbly.face_fit().rms > good.face_fit().rms * 2.0, "changing the tilt mid-grind leaves facets (rms %.3f)" % wobbly.face_fit().rms)
 	check(wq < 0.9 and wn.any(func(n): return "faceted" in n), "faceted bevel loses points and is called out (%.2f)" % wq)
 	var deep := BevelGrind.new(level.thickness)
-	grind_to_land(deep, func(_t): return 30.0, 0.1)
+	grind_to_land(deep, func(_t): return 30.0, 0.5)
 	var dn: Array[String] = []
 	CampaignScoring.bevel_quality(level, deep, "right", dn)
 	check(dn.any(func(n): return "stop sooner" in n), "grinding away the land is called out")
@@ -126,6 +126,24 @@ func test_end_on_bevel() -> void:
 	var fn: Array[String] = []
 	CampaignScoring.bevel_quality(level, flat, "left", fn)
 	check(fn.any(func(n): return "too flat" in n), "45° bevel is called too flat")
+	# Carry the bevel to the bench view and wire-wheel only the visible scale (beyond the
+	# bevel): the clean zone should come out fully clean.
+	var plate := PlateSurface.new(level.plate_length, level.plate_width, true, level, 3)
+	plate.repaint_all()
+	plate.apply_bevel(good.bevel_width())
+	var y := good.bevel_width() + 1.0
+	while y < level.clean_zone + 3.0:
+		for pass_i in 3:
+			var x := 0.0
+			while x < plate.length:
+				plate.wire_wheel(Vector2(x, y), WorkpieceView.WHEEL_R, 1.0 / 60.0)
+				x += 0.5
+		y += 2.0
+	check(plate.zone_cleanliness() > 0.98, "no hidden scale left under the bevel (%.2f)" % plate.zone_cleanliness())
+	var knife := BevelGrind.new(level.thickness)
+	grind_to_land(knife, func(_t): return 30.0, 0.0)
+	var kn: Array[String] = []
+	check(CampaignScoring.bevel_quality(level, knife, "left", kn) < 0.72 and kn.any(func(n): return "knife edge" in n), "a knife-edge root costs the whole land score")
 	check(absf(good.bevel_width() - LevelDefs.bevel_target_width(level)) < 0.2, "bevel width on top matches the target (%.2f mm)" % good.bevel_width())
 
 

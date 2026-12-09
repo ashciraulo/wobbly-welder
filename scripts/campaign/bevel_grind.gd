@@ -10,10 +10,10 @@ extends RefCounted
 ## keep going too long and you grind away the root face (land).
 
 const CELL := 0.05            # mm per column
-const SPAN := 14.0            # mm of plate modelled from the edge
-const CUT_RATE := 1.3         # mm/s the disc advances into the metal (measured across the plate)
-const MIN_ANGLE := 4.0
-const MAX_ANGLE := 65.0
+const SPAN := 14.0            # mm of plate modelled from the edge (> 8 mm * tan(MAX_ANGLE))
+const CUT_RATE := 0.9         # mm/s the disc face advances into the metal (square to the face)
+const MIN_ANGLE := 12.0
+const MAX_ANGLE := 55.0
 
 var thickness: float
 var n: int
@@ -68,7 +68,7 @@ func contact_y(angle: float) -> float:
 func grind(angle: float, dt: float) -> float:
 	angle = clampf(angle, MIN_ANGLE, MAX_ANGLE)
 	var t := tan(deg_to_rad(angle))
-	var d := contact_d(angle) + CUT_RATE * dt
+	var d := contact_d(angle) + CUT_RATE * dt / cos(deg_to_rad(angle))
 	var removed := 0.0
 	for i in n:
 		var limit := maxf(0.0, (x_of(i) - d) / t)
