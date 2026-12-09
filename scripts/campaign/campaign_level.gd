@@ -8,7 +8,7 @@ const T := WorkpieceView.Tool
 const STAGE_INFO := {
 	Stage.PREP: {
 		"index": 0,
-		"hint": "Grind a %d° bevel on both edges. Keep passing until it reaches the dashed line!",
+		"hint": "Point to tilt the grinder, hold to grind. Cut a %d° bevel and stop at the root face. Do both plates!",
 		"tools": [T.GRINDER],
 		"next": "NEXT: CLEAN",
 	},
@@ -38,6 +38,8 @@ var level: Dictionary
 var plates: Array = []
 var weld: WeldSim
 var view: WorkpieceView
+var bevels: Array = []            # [left, right] BevelGrind: the plate edges seen end-on
+var bevel_view: BevelView
 var input := PointerInput.new()
 var stage := Stage.BRIEF
 var tool := T.NONE
@@ -83,6 +85,11 @@ func _ready() -> void:
 	view = WorkpieceView.new()
 	add_child(view)
 	view.setup(level, plates, weld)
+	bevels = [BevelGrind.new(level.thickness), BevelGrind.new(level.thickness)]
+	bevel_view = BevelView.new()
+	bevel_view.setup(level, bevels)
+	bevel_view.visible = false
+	add_child(bevel_view)
 	_add_vignette()
 	_build_hud()
 	input.dab_pressed.connect(_on_dab)
@@ -113,6 +120,7 @@ func _layout() -> void:
 	var s := minf(avail.size.x / b.size.x, avail.size.y / b.size.y)
 	view.scale = Vector2(s, s)
 	view.position = avail.get_center() - b.get_center() * s
+	bevel_view.layout(sz)
 	input.play_rect = Rect2(Vector2.ZERO, sz)
 	input.dab_center = Vector2(sz.x - 108, sz.y - 238)
 	input.dab_radius = 92.0
@@ -334,20 +342,29 @@ func _enter_stage(s: Stage) -> void:
 	var info: Dictionary = STAGE_INFO[s]
 	_tracker.current = info.index
 	var hint: String = info.hint
+	if s == Stage.CLEAN and not _tutorial():
+		hint = "Wire wheel the scale off %d mm each side of the joint. Spray acetone on oil, then wipe it off with the rag." % int(level.clean_zone)
 	_hint_label.text = hint % int(level.bevel_angle) if "%d" in hint else hint
 	_hint.modulate.a = 1.0
 	_hint_time = 8.0
 	_next_btn.text = info.next
-	view.show_bevel_guides = s == Stage.PREP
-	view.show_clean_guides = s == Stage.CLEAN
+	if s == Stage.CLEAN:
+		_apply_bevels()
+	view.visible = s != Stage.PREP
+	bevel_view.visible = s == Stage.PREP
+	bevel_view.show_guides = _tutorial()
+	view.show_bevel_guides = false
+	view.show_clean_guides = s == Stage.CLEAN and _tutorial()
 	input.dab_enabled = s == Stage.WELD
 	_dab_button.visible = s == Stage.WELD
 	_heat.visible = s == Stage.WELD
-	_gauge_b.visible = s != Stage.WELD
+	# Readouts for prep and cleaning are training wheels: tutorial job only.
+	_gauge_a.visible = s == Stage.WELD or _tutorial()
+	_gauge_b.visible = s != Stage.WELD and _tutorial()
 	match s:
 		Stage.PREP:
-			_gauge_a.caption = "TOP"
-			_gauge_b.caption = "BOTTOM"
+			_gauge_a.caption = "LEFT"
+			_gauge_b.caption = "RIGHT"
 		Stage.CLEAN:
 			_gauge_a.caption = "SCALE"
 			_gauge_a.color = UIKit.ORANGE
@@ -372,6 +389,22 @@ func _enter_stage(s: Stage) -> void:
 	Sfx.play("star", -14.0, 0.8)
 
 
+func _tutorial() -> bool:
+	return bool(level.get("tutorial", false))
+
+
+## Carry the end-on bevels over to the bench view: each plate's bevel band is as wide as the
+## bevel ground on its edge, with a little natural wander along the length.
+func _apply_bevels() -> void:
+	for i in 2:
+		var b: BevelGrind = bevels[i]
+		var p: PlateSurface = plates[i]
+		var w := b.bevel_width() if b.is_ground() else 0.0
+		for cx in p.cols:
+			p.bevel_w[cx] = maxf(0.0, w + 0.12 * sin(cx * 0.05 + i * 2.0) * minf(w, 1.0)) if w > 0.0 else 0.0
+		p.repaint_all()
+
+
 func _select_tool(t: int) -> void:
 	tool = t
 	Sfx.stop_all_loops()
@@ -394,7 +427,7 @@ func _finish() -> void:
 	input.active = false
 	Sfx.stop_all_loops()
 	weld.step(0.0, false, Vector2.ZERO)
-	var res := CampaignScoring.score(level, plates, weld)
+	var res := CampaignScoring.score(level, plates, weld, bevels)
 	var improved := GameState.record_campaign_result(level.id, res.score, res.stars)
 	GameState.last_result = res
 	_show_results(res, improved)
@@ -574,9 +607,18 @@ func _process(delta: float) -> void:
 	view.tool_pos = wp
 	view.tool_visible = playing and (input.active or input.has_hover) and not _hud_blocks(input.finger_pos)
 	view.tool_active = playing and input.active
-	if playing:
+	if stage == Stage.PREP:
+		view.tool_visible = false
+		var holding := playing and input.active and tool == T.GRINDER
+		bevel_view.pointer_visible = playing and (input.active or input.has_hover) and not _hud_blocks(input.finger_pos)
+		var removed := bevel_view.update(delta, input.screen_pos, holding)
+		if holding:
+			Sfx.loop("grinder", true, -8.0, 0.92 if removed > 0.0 else 1.05)
+		else:
+			Sfx.loop("grinder", false)
+	elif playing:
 		match stage:
-			Stage.PREP, Stage.CLEAN:
+			Stage.CLEAN:
 				_use_tool(wp, delta)
 			Stage.WELD:
 				_weld_step(wp, delta)
@@ -663,23 +705,32 @@ func _update_readout(wp: Vector2) -> void:
 	_tag.text = ""
 	match stage:
 		Stage.PREP:
+			if not _tutorial():
+				return
 			for i in 2:
-				var p: PlateSurface = plates[i]
+				var bv: BevelGrind = bevels[i]
 				var g: HudWidgets.RingGauge = _gauge_a if i == 0 else _gauge_b
-				g.value = p.bevel_coverage()
-				var avg := p.average_bevel_angle()
-				g.center_text = "%d°" % roundi(avg) if avg > 0.0 else "--"
-				var ok: bool = absf(avg - level.bevel_angle) <= level.angle_tolerance
-				g.color = UIKit.LIME if ok else (UIKit.TEAL if avg < level.bevel_angle else UIKit.RED)
-			if input.active and tool == T.GRINDER:
-				var idx := 0 if wp.y < 0 else 1
-				var pp := view.to_plate(idx, wp)
-				if pp.x >= 0 and pp.x <= level.plate_length:
-					var a: float = plates[idx].bevel_angle_at(pp.x)
-					_tag.text = "%.1f°" % a
-					var err := a - float(level.bevel_angle)
-					_tag.color = UIKit.LIME if absf(err) <= level.angle_tolerance else (UIKit.YELLOW if err < 0 else UIKit.RED)
+				var depth := float(level.thickness) - bv.land()
+				var want := float(level.thickness) - float(level.land)
+				g.value = clampf(depth / want, 0.0, 1.0)
+				var fit := bv.face_fit()
+				var ok_angle: bool = fit.ok and absf(float(fit.angle) - level.bevel_angle) <= level.angle_tolerance
+				g.center_text = "%d°" % roundi(fit.angle) if fit.ok else "--"
+				g.color = UIKit.LIME if ok_angle else UIKit.TEAL
+			if input.active or input.has_hover:
+				var a: float = bevel_view.aim_angle
+				_tag.text = "%d°" % roundi(a)
+				var err := a - float(level.bevel_angle)
+				_tag.color = UIKit.LIME if absf(err) <= level.angle_tolerance else (UIKit.YELLOW if err < 0 else UIKit.RED)
 		Stage.CLEAN:
+			if not _tutorial():
+				if tool == T.RAG and input.active:
+					var wet_now := false
+					for i in 2:
+						wet_now = wet_now or plates[i].is_wet(view.to_plate(i, wp), view.now())
+					_tag.text = "" if wet_now else "DRY! SPRAY FIRST"
+					_tag.color = UIKit.YELLOW
+				return
 			var clean: float = (plates[0].zone_cleanliness() + plates[1].zone_cleanliness()) * 0.5
 			var oil: float = (plates[0].oil_remaining() + plates[1].oil_remaining()) * 0.5
 			_gauge_a.value = clean

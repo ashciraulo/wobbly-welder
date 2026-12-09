@@ -9,14 +9,22 @@ static func draw(ci: CanvasItem, kind: String, c: Vector2, s: float, t := 0.0) -
 	var u := s / 100.0   # 1 unit = 1% of the icon size
 	match kind:
 		"grinder":
-			_capsule(ci, c + Vector2(8, 14) * u, c + Vector2(38, 40) * u, 15 * u, UIKit.TEAL)
-			_capsule(ci, c + Vector2(28, 32) * u, c + Vector2(40, 42) * u, 15 * u, Color("2b2b3a"))
-			_disc(ci, c + Vector2(-12, -8) * u, 34 * u, Color("8d93a6"))
-			ci.draw_circle(c + Vector2(-12, -8) * u, 26 * u, Color("b7bccb"))
-			ci.draw_arc(c + Vector2(-12, -8) * u, 26 * u, t * 8.0, t * 8.0 + 1.6, 12, Color.WHITE, 4 * u)
-			ci.draw_circle(c + Vector2(-12, -8) * u, 8 * u, INK)
-			ci.draw_arc(c + Vector2(-12, -8) * u, 40 * u, PI * 0.15, PI * 0.85, 16, INK, 9 * u)
-			ci.draw_arc(c + Vector2(-12, -8) * u, 40 * u, PI * 0.15, PI * 0.85, 16, UIKit.YELLOW, 5 * u)
+			# Angle grinder, side-on: motor body, gear head, side handle, guard and disc.
+			_capsule(ci, c + Vector2(-6, -14) * u, c + Vector2(40, -14) * u, 13 * u, UIKit.TEAL)
+			for k in 3:
+				ci.draw_line(c + Vector2(14 + k * 8, -24) * u, c + Vector2(14 + k * 8, -4) * u, INK, 3 * u)
+			_capsule(ci, c + Vector2(40, -14) * u, c + Vector2(48, -14) * u, 10 * u, Color("2b2b3a"))
+			_round_rect(ci, Rect2(c + Vector2(-34, -28) * u, Vector2(28, 26) * u), 6 * u, Color("3a3f50"))
+			_capsule(ci, c + Vector2(-20, -28) * u, c + Vector2(-20, -46) * u, 6 * u, Color("2b2b3a"))
+			ci.draw_line(c + Vector2(-20, -2) * u, c + Vector2(-20, 10) * u, INK, 8 * u)
+			# Disc seen slightly from above: a flat ellipse, spinning.
+			ci.draw_set_transform(c + Vector2(-20, 14) * u, 0.0, Vector2(1.0, 0.32))
+			ci.draw_circle(Vector2.ZERO, 40 * u, INK)
+			ci.draw_circle(Vector2.ZERO, 35 * u, Color("8d93a6"))
+			ci.draw_arc(Vector2.ZERO, 26 * u, t * 8.0, t * 8.0 + 1.6, 12, Color.WHITE, 6 * u)
+			ci.draw_circle(Vector2.ZERO, 8 * u, INK)
+			ci.draw_arc(Vector2.ZERO, 40 * u, PI * 1.05, PI * 1.95, 16, UIKit.YELLOW, 12 * u)
+			ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		"wirewheel":
 			_disc(ci, c, 40 * u, Color("c99a3d"))
 			for k in 18:

@@ -54,7 +54,7 @@ func _draw() -> void:
 	draw_line(pivot, pivot + up * bh * s * 1.1, Color(1, 1, 1, 0.4), 1.5)
 	draw_arc(pivot, bh * s * 0.7, up.angle(), bevel_dir.angle(), 16, accent, 2.0, true)
 	UIKit.draw_text(self, pivot + Vector2(bw * s * 0.5, -bh * s * 0.8), "%d°" % int(level.bevel_angle), 26, accent, HORIZONTAL_ALIGNMENT_LEFT, -1, 6)
-	draw_string(font, o + Vector2(-60, t * s + 22), "gap %.1f mm" % gap, HORIZONTAL_ALIGNMENT_CENTER, 120, fs, Color(1, 1, 1, 0.85))
+	draw_string(font, o + Vector2(-60, t * s + 44), "gap %.1f mm" % gap, HORIZONTAL_ALIGNMENT_CENTER, 120, fs, Color(1, 1, 1, 0.85))
 	# Root face: bracket on the right plate's square edge.
 	var rf_top := o + Vector2(hg, bh) * s
 	var rf_bot := o + Vector2(hg, t) * s

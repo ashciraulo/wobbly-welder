@@ -9,7 +9,9 @@ const LEVELS := {
 		"id": "l1_vbutt",
 		"number": 1,
 		"title": "Single-V Butt Joint",
-		"blurb": "Two mild steel plates need a full-length butt weld. Bevel the edges, clean them up and run a single TIG pass.",
+		"subtitle": "Tutorial: 6 mm plate",
+		"tutorial": true,
+		"blurb": "Two mild steel plates need a full-length butt weld. Bevel the edges, clean them up and run a single TIG pass. This first job shows you guide lines and readouts.",
 		"material": "Mild steel",
 		"thickness": 6.0,
 		"plate_length": 100.0,
@@ -25,9 +27,31 @@ const LEVELS := {
 		"seed": 101,
 		"max_score": {"prep": 3000, "clean": 2000, "weld": 5000},
 	},
+	"l2_vbutt_8": {
+		"id": "l2_vbutt_8",
+		"number": 2,
+		"title": "Heavier Single-V",
+		"subtitle": "8 mm plate, no guides",
+		"tutorial": false,
+		"blurb": "Thicker plate and a wider bevel. No guide lines or readouts this time: judge the angle and the cleaning by eye. The wider joint wants a little weave.",
+		"material": "Mild steel",
+		"thickness": 8.0,
+		"plate_length": 100.0,
+		"plate_width": 28.0,
+		"bevel_angle": 35.0,
+		"angle_tolerance": 3.0,
+		"land": 1.5,
+		"gap": 1.5,
+		"clean_zone": 17.0,
+		"oil_spots": 7,
+		"toe_margin": 0.3,
+		"weld_ends_margin": 3.0,
+		"seed": 202,
+		"max_score": {"prep": 3000, "clean": 2000, "weld": 5000},
+	},
 }
 
-const ORDER := ["l1_vbutt"]
+const ORDER := ["l1_vbutt", "l2_vbutt_8"]
 
 
 static func get_level(id: String) -> Dictionary:

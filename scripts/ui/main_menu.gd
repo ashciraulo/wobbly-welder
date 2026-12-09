@@ -56,11 +56,11 @@ func _ready() -> void:
 	cards.add_theme_constant_override("separation", 28)
 	col.add_child(cards)
 
-	var best := GameState.get_best("l1_vbutt")
-	var camp := _card("CAMPAIGN", "Job 1: Single-V butt", "campaign", UIKit.ORANGE, best.stars, "")
-	camp.pressed.connect(func():
-		GameState.current_level_id = "l1_vbutt"
-		GameState.goto("res://scenes/campaign_level.tscn"))
+	var total_stars := 0
+	for id in LevelDefs.ORDER:
+		total_stars += int(GameState.get_best(id).stars)
+	var camp := _card("CAMPAIGN", "%d jobs on the board" % LevelDefs.ORDER.size(), "campaign", UIKit.ORANGE, -1, "%d / %d STARS" % [total_stars, LevelDefs.ORDER.size() * 3])
+	camp.pressed.connect(_show_jobs)
 	cards.add_child(camp)
 	var rhythm := _card("ENDLESS WELD", "Steer, weave and dab", "rhythm", UIKit.TEAL, -1, "BEST %d" % GameState.get_high_score("rhythm"))
 	rhythm.pressed.connect(func(): GameState.goto("res://scenes/rhythm_mode.tscn"))
@@ -84,6 +84,55 @@ func _ready() -> void:
 		quit.position = Vector2(18, 18)
 		quit.pressed.connect(func(): get_tree().quit())
 		add_child(quit)
+
+
+## The job board: pick a campaign job.
+func _show_jobs() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 20
+	add_child(layer)
+	var panel := UIKit.panel(30)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	panel.add_child(box)
+	box.add_child(UIKit.title("JOB BOARD", 52, UIKit.YELLOW, HORIZONTAL_ALIGNMENT_CENTER))
+	for id in LevelDefs.ORDER:
+		var lv := LevelDefs.get_level(id)
+		var best := GameState.get_best(id)
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(640, 96)
+		b.focus_mode = Control.FOCUS_NONE
+		UIKit.recolor(b, UIKit.TEAL if lv.get("tutorial", false) else UIKit.ORANGE)
+		var row := HBoxContainer.new()
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.offset_left = 22
+		row.offset_right = -22
+		row.add_theme_constant_override("separation", 16)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(row)
+		var col := VBoxContainer.new()
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.add_theme_constant_override("separation", -4)
+		row.add_child(col)
+		col.add_child(UIKit.title("JOB %d  ·  %s" % [lv.number, String(lv.title).to_upper()], 28, Color.WHITE))
+		col.add_child(UIKit.label(lv.get("subtitle", ""), 18, Color(1, 1, 1, 0.85)))
+		var sr := StarRow.new(int(best.stars), 30.0)
+		sr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(sr)
+		b.pressed.connect(func():
+			GameState.current_level_id = id
+			GameState.goto("res://scenes/campaign_level.tscn"))
+		box.add_child(b)
+	var back := UIKit.button("BACK", Vector2(200, 70), 26, UIKit.PURPLE)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(func(): layer.queue_free())
+	box.add_child(back)
+	var ov := UIKit.overlay(panel)
+	ov.theme = UIKit.theme()
+	layer.add_child(ov)
 
 
 func _card(title: String, sub: String, icon: String, color: Color, stars: int, extra: String) -> Button:
