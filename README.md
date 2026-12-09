@@ -3,6 +3,8 @@
 A satisfying welding game in the spirit of PowerWash Simulator: bevel the plates, clean them up, and lay down a neat TIG "stack of dimes".
 Built with **Godot 4.7** (GDScript, GL Compatibility renderer) for Steam, itch.io (web + desktop) and mobile.
 
+**Play in your browser:** https://ashciraulo.github.io/wobbly-welder/
+
 See [docs/DESIGN.md](docs/DESIGN.md) for the full design.
 
 ## What's playable now
@@ -33,7 +35,11 @@ godot --headless --path . --import
 godot --headless --path . --script res://tests/run_tests.gd
 ```
 
-## Web build (itch.io)
+## Web build (GitHub Pages / itch.io)
+
+Every push to `main` builds the web version and deploys it to GitHub Pages (`.github/workflows/pages.yml`). Pages must be set to **Source: GitHub Actions** in the repo settings.
+
+To build it yourself:
 
 Install the 4.7 export templates, then:
 
