@@ -28,11 +28,15 @@ class IconButton:
 		for s in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
 			add_theme_stylebox_override(s, empty)
 		pressed.connect(func(): _bounce = 1.0)
+		for sig in [mouse_entered, mouse_exited, button_down, button_up]:
+			sig.connect(queue_redraw)
 
 	func _process(delta: float) -> void:
 		_t += delta
+		# Only animate while there's something moving.
+		if selected or _bounce > 0.0:
+			queue_redraw()
 		_bounce = maxf(0.0, _bounce - delta * 4.0)
-		queue_redraw()
 
 	func _draw() -> void:
 		var d := minf(size.x, size.y - 22)
@@ -109,8 +113,16 @@ class RingGauge:
 	extends Control
 	var value := 0.0
 	var shown := 0.0
-	var color := UIKit.LIME
-	var center_text := ""
+	var color := UIKit.LIME:
+		set(v):
+			if v != color:
+				color = v
+				queue_redraw()
+	var center_text := "":
+		set(v):
+			if v != center_text:
+				center_text = v
+				queue_redraw()
 	var caption := ""
 
 	func _init(p_caption := "", p_color := UIKit.LIME, p_size := 96.0) -> void:
@@ -120,8 +132,9 @@ class RingGauge:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _process(delta: float) -> void:
-		shown = lerpf(shown, value, 1.0 - exp(-10.0 * delta))
-		queue_redraw()
+		if absf(shown - value) > 0.0005:
+			shown = lerpf(shown, value, 1.0 - exp(-10.0 * delta))
+			queue_redraw()
 
 	func _draw() -> void:
 		var r := minf(size.x, size.y - 24) * 0.5 - 8.0
@@ -151,8 +164,10 @@ class HeatDial:
 
 	func _process(delta: float) -> void:
 		_t += delta
-		_shown = lerpf(_shown, heat, 1.0 - exp(-12.0 * delta))
-		queue_redraw()
+		# The needle trembles while there's heat; at rest nothing needs redrawing.
+		if heat > 0.001 or _shown > 0.001:
+			_shown = lerpf(_shown, heat, 1.0 - exp(-12.0 * delta))
+			queue_redraw()
 
 	func _draw() -> void:
 		var c := Vector2(size.x * 0.5, size.y - 30)
@@ -175,14 +190,23 @@ class HeatDial:
 ## Small floating text bubble that sits next to the tool (e.g. live bevel angle).
 class FloatTag:
 	extends Control
-	var text := ""
-	var color := UIKit.CREAM
+	var text := "":
+		set(v):
+			if v != text:
+				text = v
+				queue_redraw()
+	var color := UIKit.CREAM:
+		set(v):
+			if v != color:
+				color = v
+				queue_redraw()
+	var _sb: StyleBoxFlat
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	func _process(_d: float) -> void:
-		queue_redraw()
+		_sb = StyleBoxFlat.new()
+		_sb.bg_color = UIKit.INK
+		_sb.set_corner_radius_all(20)
 
 	func _draw() -> void:
 		if text == "":
@@ -190,8 +214,5 @@ class FloatTag:
 		var f := UIKit.title_font()
 		var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x + 28
 		var r := Rect2(Vector2(-w * 0.5, -22), Vector2(w, 40))
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = UIKit.INK
-		sb.set_corner_radius_all(20)
-		draw_style_box(sb, r)
+		draw_style_box(_sb, r)
 		UIKit.draw_text(self, Vector2(-w * 0.5, 8), text, 26, color, HORIZONTAL_ALIGNMENT_CENTER, w, 0)

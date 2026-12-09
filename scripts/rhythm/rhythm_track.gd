@@ -4,7 +4,7 @@ extends RefCounted
 ## sideways offset and its gap width. Starts gentle, gets wigglier the further you go.
 
 const NARROW := 16.0
-const WIDE := 84.0
+const WIDE := 64.0
 
 ## Scales how far the joint wanders sideways (1 = full width).
 var amp_scale := 1.0

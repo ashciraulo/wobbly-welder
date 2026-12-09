@@ -33,6 +33,8 @@ var texture: ImageTexture
 var _n_scale: Image
 var _n_rust: Image
 var _n_brush: Image
+var _clean_col := PackedColorArray()   # per cell: brushed bare steel
+var _dirty_col := PackedColorArray()   # per cell: mill scale / rust
 var _dirty := Rect2i()
 var _has_dirty := false
 
@@ -56,6 +58,7 @@ func _init(p_length: float, p_width: float, p_flip: bool, level: Dictionary, see
 	bevel_w.resize(cols)
 	bevel_w.fill(0.0)
 	_make_noise(seed)
+	_bake_colors()
 	image = Image.create(cols, rows, false, Image.FORMAT_RGBA8)
 
 
@@ -73,6 +76,26 @@ func _make_noise(seed: int) -> void:
 	noise.frequency = 0.25
 	noise.fractal_octaves = 2
 	_n_brush = noise.get_image(maxi(1, cols / 16), rows)
+
+
+## Works out each cell's clean and dirty colours once, so repainting a cell is cheap.
+func _bake_colors() -> void:
+	var n := cols * rows
+	_clean_col.resize(n)
+	_dirty_col.resize(n)
+	var bw_max := _n_brush.get_width() - 1
+	for cy in rows:
+		for cx in cols:
+			var bx := float(cx) / 16.0
+			var bw0 := mini(int(bx), bw_max)
+			var bw1 := mini(bw0 + 1, bw_max)
+			var brush := lerpf(_n_brush.get_pixel(bw0, cy).r, _n_brush.get_pixel(bw1, cy).r, bx - int(bx))
+			var s := _n_scale.get_pixel(cx, cy).r
+			var rust := smoothstep(0.55, 0.75, _n_rust.get_pixel(cx, cy).r)
+			var scale_col := Color(0.20, 0.22, 0.26).lerp(Color(0.33, 0.35, 0.40), s)
+			var i := cy * cols + cx
+			_clean_col[i] = Color(0.66, 0.68, 0.71).lerp(Color(0.80, 0.82, 0.85), brush)
+			_dirty_col[i] = scale_col.lerp(Color(0.50, 0.27, 0.12), rust * 0.85)
 
 
 func add_oil_spot(center: Vector2, radius: float) -> void:
@@ -150,19 +173,32 @@ func _brush(p: Vector2, radius: float, amount: float, is_grinder: bool) -> float
 	var removed := 0.0
 	var c0 := _cell_of(p)
 	var rc := int(ceil(radius / CELL))
-	for cy in range(maxi(0, c0.y - rc), mini(rows, c0.y + rc + 1)):
-		for cx in range(maxi(0, c0.x - rc), mini(cols, c0.x + rc + 1)):
-			var i := cy * cols + cx
-			if dirt[i] <= 0.0:
+	var y0 := maxi(0, c0.y - rc)
+	var y1 := mini(rows, c0.y + rc + 1)
+	var x0 := maxi(0, c0.x - rc)
+	var x1 := mini(cols, c0.x + rc + 1)
+	var r2 := radius * radius
+	var inv_r := 1.0 / radius
+	var touched := false
+	for cy in range(y0, y1):
+		var dy := (cy + 0.5) * CELL - p.y
+		var row := cy * cols
+		for cx in range(x0, x1):
+			var i := row + cx
+			var d0 := dirt[i]
+			if d0 <= 0.0:
 				continue
-			var dist := _cell_center(cx, cy).distance_to(p)
-			if dist > radius:
+			var dx := (cx + 0.5) * CELL - p.x
+			var dd := dx * dx + dy * dy
+			if dd > r2:
 				continue
-			var f := 1.0 if is_grinder else (1.0 - 0.5 * dist / radius)
-			var r := minf(dirt[i], amount * f)
-			dirt[i] -= r
+			var f := 1.0 if is_grinder else (1.0 - 0.5 * sqrt(dd) * inv_r)
+			var r := minf(d0, amount * f)
+			dirt[i] = d0 - r
 			removed += r
-			_mark_dirty_cell(cx, cy)
+			touched = true
+	if touched:
+		_mark_dirty_rect(Rect2i(x0, y0, x1 - x0, y1 - y0))
 	return removed
 
 
@@ -245,11 +281,7 @@ func _paint(cx: int, cy: int) -> void:
 	var i := cy * cols + cx
 	var d := (cy + 0.5) * CELL
 	var iy := rows - 1 - cy if flip else cy
-	var bx := float(cx) / 16.0
-	var bw0 := mini(int(bx), _n_brush.get_width() - 1)
-	var bw1 := mini(bw0 + 1, _n_brush.get_width() - 1)
-	var brush := lerpf(_n_brush.get_pixel(bw0, cy).r, _n_brush.get_pixel(bw1, cy).r, bx - int(bx))
-	var c := Color(0.66, 0.68, 0.71).lerp(Color(0.80, 0.82, 0.85), brush)
+	var c := _clean_col[i]
 	var bw := bevel_w[cx]
 	if d < bw:
 		# Freshly ground bevel: bright, shaded by slope, with swirl marks.
@@ -258,12 +290,8 @@ func _paint(cx: int, cy: int) -> void:
 		c = Color(0.95, 0.96, 0.98).darkened(0.32 * (1.0 - t) - swirl)
 		if bw - d < CELL * 1.5:
 			c = c.darkened(0.25)
-	else:
-		var s := _n_scale.get_pixel(cx, cy).r
-		var rust := smoothstep(0.55, 0.75, _n_rust.get_pixel(cx, cy).r)
-		var scale_col := Color(0.20, 0.22, 0.26).lerp(Color(0.33, 0.35, 0.40), s)
-		var dirty := scale_col.lerp(Color(0.50, 0.27, 0.12), rust * 0.85)
-		c = c.lerp(dirty, dirt[i])
+	elif dirt[i] > 0.0:
+		c = c.lerp(_dirty_col[i], dirt[i])
 	var o := oil[i]
 	if o > 0.0:
 		# Oily film: amber-brown with a faint rainbow sheen.

@@ -97,8 +97,10 @@ Not a rhythm game: there is no beat or tempo. The Guitar Hero comparison is only
 
 - Side-on (horizontal) view, no prep or clean. The torch sits on the right of the screen and the joint scrolls in from the left.
 - **Steer:** right thumb drags up/down (or move the mouse up/down) to keep the puddle on a wandering joint.
-- **Wide sections** need a weave: the puddle has to touch both edges.
-- **Filler markers sit on the joint itself** where metal is needed. They bunch up where the gap is wide (more filler), spread out and sometimes vanish on tight sections, and travel speed surges and eases, so the timing is never regular. Dab (left thumb on the DAB button, Space, or click) as each marker reaches the weld pool: Perfect / Good / Miss.
+- **Wide sections** need a weave: the puddle has to touch both edges. A dotted pink zig-zag on the joint shows the weave to follow, "WEAVE AHEAD" warns before it starts, and travel slows while weaving. An edge counts as wetted for a short stretch of travel after the puddle last touched it, so a steady side-to-side swing keeps both edges good.
+- **Live feedback:** the ring round the puddle is split in two. Its top half shows the top edge, its bottom half the bottom edge: green while the puddle is wetting that edge, flashing red with an arrow when it isn't.
+- **The bead looks like a TIG bead:** a rounded silver bead with oxide colours at the toes, fine freeze ripples and a bold dime for every dab. Bad welding shows in the bead itself: missed markers leave sunken dips, stray dabs leave blobs, cold-lapped stretches go dull grey and off-joint stretches go dark and sooty, with the unfused gap still showing beside them.
+- **Filler markers sit on the joint itself** where metal is needed. Their spacing wanders and sometimes they vanish on tight sections, and travel speed surges and eases, so the timing is never regular. Dab (left thumb on the DAB button, Space, or click) as each marker reaches the weld pool: Perfect / Good / Miss.
 - Travel speed slowly creeps up.
 - A **bead quality** meter drains on missed spots, stray blobs, and drifting off the joint; refills on perfect dabs. At zero the run ends.
 - Combo multiplier up to x4. High score saved.
@@ -119,13 +121,17 @@ scenes/                 tiny .tscn files that just attach a root script
 scripts/autoload/       GameState (save data, level list), Sfx (procedural sounds)
 scripts/core/           shared helpers (input, surface grids)
 scripts/campaign/       level data, plate surface sim, weld sim, scoring, level scene
-scripts/rhythm/         endless rhythm mode
+scripts/rhythm/         endless weld mode (track, bead, timing judge, scene)
 scripts/ui/             menus, results
 tests/                  headless logic tests: godot --headless --script res://tests/run_tests.gd
 docs/                   this doc
 ```
 
 The simulation (surface cells, weld samples, scoring) is plain GDScript classes with no rendering, so it can be unit tested headless and tuned without the UI.
+
+**Performance (web especially):** GDScript is slow in the browser, so scenes draw on layers (`Painter`) and only redraw what changes. Static scenery (bench, props, plates, menu backdrop, endless-mode plate chunks) is drawn once; the campaign weld redraws only while the arc is on; the endless bead redraws only the chunk being welded. Glows are one textured quad (`DrawUtil.glow`), not stacks of translucent circles, and long strips go to the GPU as one pre-indexed triangle list (`DrawUtil.strip`). The web build caps devicePixelRatio at 1.5 (export preset head include).
+
+Debug flags for the web build: `?perf` shows FPS and script time; `?autopilot` makes endless mode play itself (for screenshots and benchmarks).
 
 ## 6. Open questions for Ash
 

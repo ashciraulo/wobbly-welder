@@ -12,6 +12,7 @@ func _init() -> void:
 	test_sloppy_weld_scores_lower()
 	test_cold_dab()
 	test_rhythm_track()
+	test_endless_weave()
 	print("\n%s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
 
@@ -159,3 +160,45 @@ func test_rhythm_track() -> void:
 	check(j.judge(0.02) == RhythmJudge.PERFECT, "20 ms early is perfect")
 	check(j.judge(0.12) == RhythmJudge.GOOD, "120 ms is good")
 	check(j.judge(0.3) == RhythmJudge.MISS, "300 ms is a miss")
+
+
+func test_endless_weave() -> void:
+	print("endless weave")
+	# Widest gap, torch following the weave guide at 3 px of travel per frame.
+	var gap := RhythmTrack.WIDE
+	var e := Vector2(-gap * 0.5, gap * 0.5)
+	var b := EndlessBead.new()
+	var ok := true
+	for i in 400:
+		var s := i * 3.0
+		b.wet(s, EndlessBead.weave_offset(s, gap), e)
+		var span := EndlessBead.wet_span(gap)
+		if s > EndlessBead.WEAVE_WAVE and not (b.top_wet(s, span) and b.bot_wet(s, span)):
+			ok = false
+	check(ok, "following the weave guide keeps both edges wetted")
+	var bead_ok := true
+	for i in 400:
+		var s := i * 3.0
+		b.add_point(s, EndlessBead.weave_offset(s, gap))
+	for i in range(20, b.path_s.size() - 20):
+		var ext := b.extents(i)
+		if ext.x > e.x or ext.y < e.y:
+			bead_ok = false
+	check(bead_ok, "a weaved bead covers both edges of the widest gap")
+	var straight := EndlessBead.new()
+	for i in 400:
+		straight.wet(i * 3.0, 0.0, e)
+	check(not straight.top_wet(1200.0) and not straight.bot_wet(1200.0), "running straight down a wide gap wets neither edge")
+	var narrow := EndlessBead.new()
+	var ne := Vector2(-RhythmTrack.NARROW * 0.5, RhythmTrack.NARROW * 0.5)
+	for i in 400:
+		narrow.wet(i * 3.0, 9.0 * sin(i * 0.05), ne)
+	var ns := EndlessBead.wet_span(RhythmTrack.NARROW)
+	check(narrow.top_wet(1200.0, ns) and narrow.bot_wet(1200.0, ns), "a narrow gap needs no weave, with some slack for wobble")
+	check(not EndlessBead.needs_weave(RhythmTrack.NARROW) and EndlessBead.needs_weave(RhythmTrack.WIDE), "weave guide only on wide gaps")
+	var drift := EndlessBead.new()
+	for i in 100:
+		drift.wet(i * 3.0, 0.0, ne)
+	for i in range(100, 120):
+		drift.wet(i * 3.0, 40.0, ne)
+	check(not drift.top_wet(359.0, ns), "drifting off a narrow joint shows within 30 px of travel")
