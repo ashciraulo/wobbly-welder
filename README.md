@@ -1,0 +1,44 @@
+# Wobbly Welder
+
+A satisfying welding game in the spirit of PowerWash Simulator: bevel the plates, clean them up, and lay down a neat TIG "stack of dimes".
+Built with **Godot 4.7** (GDScript, GL Compatibility renderer) for Steam, itch.io (web + desktop) and mobile.
+
+See [docs/DESIGN.md](docs/DESIGN.md) for the full design.
+
+## What's playable now
+
+- **Campaign, Job 1: Single-V butt joint.** Grind the bevels to the scribed line, wire wheel the clean zone, acetone and rag the oil, then TIG weld it with filler dabs. Scored out of 10,000 with a 1–3 star rating and a breakdown of every deduction.
+- **Endless Rhythm Weld (prototype).** Steer along a wandering joint, weave through wide gaps, and dab filler in time with the beat as the tempo climbs.
+- Robot mode is designed but not built yet.
+
+## Controls
+
+| | Mouse / keyboard | Touch |
+| --- | --- | --- |
+| Use tool / strike arc | hold left button and drag | drag one finger (tool sits just above it) |
+| Dab filler | Space or right click | tap DAB with the other thumb |
+| Pick tool / next stage | 1–5 / Enter | toolbar / Next button |
+
+## Running it
+
+1. Install [Godot 4.7](https://godotengine.org/download) (standard build).
+2. Open this folder in Godot and press **F5**, or run `godot --path .` from here.
+
+## Tests
+
+The simulation (bevel, cleaning, weld heat/fill, scoring, rhythm timing) is plain GDScript with no rendering, so it runs headless:
+
+```
+godot --headless --path . --import
+godot --headless --path . --script res://tests/run_tests.gd
+```
+
+## Web build (itch.io)
+
+Install the 4.7 export templates, then:
+
+```
+godot --headless --path . --export-release "Web" build/web/index.html
+```
+
+Zip `build/web/` and upload it to itch.io as an HTML game. The preset uses the no-threads web build, so it works on itch without special headers.

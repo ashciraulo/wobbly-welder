@@ -1,0 +1,161 @@
+extends SceneTree
+## Headless logic tests. Run with:
+##   godot --headless --path . --script res://tests/run_tests.gd
+
+var failures := 0
+
+
+func _init() -> void:
+	test_bevel_reaches_line()
+	test_clean_tools()
+	test_good_weld_scores_three_stars()
+	test_sloppy_weld_scores_lower()
+	test_cold_dab()
+	test_rhythm_track()
+	print("\n%s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
+	quit(1 if failures > 0 else 0)
+
+
+func check(cond: bool, msg: String) -> void:
+	if cond:
+		print("  ok   ", msg)
+	else:
+		print("  FAIL ", msg)
+		failures += 1
+
+
+func make_plates(level: Dictionary) -> Array:
+	var a := PlateSurface.new(level.plate_length, level.plate_width, true, level, 1)
+	var b := PlateSurface.new(level.plate_length, level.plate_width, false, level, 2)
+	a.add_oil_spot(Vector2(30, 6), 3.0)
+	b.add_oil_spot(Vector2(70, 8), 3.0)
+	return [a, b]
+
+
+func perfect_prep(level: Dictionary, plates: Array) -> void:
+	var r := 2.5
+	for p: PlateSurface in plates:
+		var y := p.bevel_target - r
+		for pass_i in 8:
+			var x := -3.0
+			while x < p.length + 3.0:
+				p.grind(Vector2(x, y), r, 1.0 / 60.0)
+				x += 40.0 / 60.0
+		# Wire wheel the zone in strips, then acetone and wipe everything.
+		for strip in range(0, 18, 3):
+			for pass_i in 3:
+				var x := 0.0
+				while x < p.length:
+					p.wire_wheel(Vector2(x, strip + 1.5), 3.5, 1.0 / 60.0)
+					x += 30.0 / 60.0
+		var t := 0.0
+		for strip in range(0, 18, 3):
+			var x := 0.0
+			while x < p.length:
+				p.spray(Vector2(x, strip + 1.5), 4.0, t)
+				p.wipe(Vector2(x, strip + 1.5), 4.0, 0.2, t)
+				x += 2.0
+				t += 0.01
+
+
+func run_weld(w: WeldSim, speed: float, dab_every: float, wobble: float) -> void:
+	var dt := 1.0 / 60.0
+	var x := 0.0
+	var t := 0.0
+	var next_dab := 0.6
+	# Hold the arc to form a puddle first.
+	for i in 40:
+		w.step(dt, true, Vector2(x, 0))
+	while x < w.length:
+		var y := sin(t * 3.0) * wobble
+		w.step(dt, true, Vector2(x, y))
+		t += dt
+		if t >= next_dab:
+			w.dab()
+			next_dab += dab_every
+		x += speed * dt
+	w.step(dt, false, Vector2(x, 0))
+
+
+func test_bevel_reaches_line() -> void:
+	print("bevel")
+	var level := LevelDefs.get_level("l1_vbutt")
+	var plates := make_plates(level)
+	perfect_prep(level, plates)
+	var p: PlateSurface = plates[0]
+	check(p.bevel_coverage() > 0.95, "bevel covers the edge (%.2f)" % p.bevel_coverage())
+	check(absf(p.average_bevel_angle() - 30.0) < 3.0, "average angle near 30° (%.1f)" % p.average_bevel_angle())
+
+
+func test_clean_tools() -> void:
+	print("clean")
+	var level := LevelDefs.get_level("l1_vbutt")
+	var plates := make_plates(level)
+	var p: PlateSurface = plates[0]
+	check(p.zone_cleanliness() < 0.05, "starts dirty")
+	check(p.oil_remaining() > 0.99, "starts oily")
+	p.wipe(Vector2(30, 6), 4.0, 1.0, 0.0)
+	check(p.oil_remaining() > 0.99, "dry rag does nothing")
+	perfect_prep(level, plates)
+	check(p.zone_cleanliness() > 0.95, "wire wheel cleans zone (%.2f)" % p.zone_cleanliness())
+	check(p.oil_remaining() < 0.05, "acetone + rag removes oil (%.2f)" % p.oil_remaining())
+
+
+func test_good_weld_scores_three_stars() -> void:
+	print("good weld")
+	var level := LevelDefs.get_level("l1_vbutt")
+	var plates := make_plates(level)
+	perfect_prep(level, plates)
+	var w := WeldSim.new(level.plate_length)
+	run_weld(w, 2.2, 0.68, 0.0)
+	var res := CampaignScoring.score(level, plates, w)
+	for s in res.sections:
+		print("    %s %d/%d %s" % [s.name, s.score, s.max, s.notes])
+	check(res.stars == 3, "3 stars (%d / %d)" % [res.score, res.max])
+
+
+func test_sloppy_weld_scores_lower() -> void:
+	print("sloppy weld")
+	var level := LevelDefs.get_level("l1_vbutt")
+	var plates := make_plates(level)
+	var w := WeldSim.new(level.plate_length)
+	run_weld(w, 5.0, 1.2, 2.5)
+	var res := CampaignScoring.score(level, plates, w)
+	for s in res.sections:
+		print("    %s %d/%d %s" % [s.name, s.score, s.max, s.notes])
+	check(res.stars <= 1, "no prep + fast sloppy weld <= 1 star (%d)" % res.score)
+	var w2 := WeldSim.new(level.plate_length)
+	run_weld(w2, 0.8, 0.68, 0.0)
+	var heat_sec: Dictionary = CampaignScoring.score(level, plates, w2).sections[2]
+	check(heat_sec.notes.any(func(n): return "overheated" in n), "slow travel overheats")
+
+
+func test_cold_dab() -> void:
+	print("cold dab")
+	var w := WeldSim.new(50.0)
+	check(not w.dab(), "dab with no arc is cold")
+	for i in 60:
+		w.step(1.0 / 60.0, true, Vector2(10, 0))
+	check(w.dab(), "dab into molten puddle works")
+	check(w.cold_dabs == 1, "cold dab counted")
+
+
+func test_rhythm_track() -> void:
+	print("rhythm")
+	var track := RhythmTrack.new(7)
+	var prev := track.center_at(0.0)
+	var max_step := 0.0
+	for i in range(1, 2000):
+		var c := track.center_at(i * 5.0)
+		max_step = maxf(max_step, absf(c - prev))
+		prev = c
+	check(max_step < 7.0, "joint path is smooth (max step %.2f)" % max_step)
+	var wide := 0
+	for i in 2000:
+		if track.gap_at(i * 5.0) > 40.0:
+			wide += 1
+	check(wide > 50 and wide < 1500, "has some wide sections needing a weave (%d)" % wide)
+	var j := RhythmJudge.new()
+	check(j.judge(0.02) == RhythmJudge.PERFECT, "20 ms early is perfect")
+	check(j.judge(0.12) == RhythmJudge.GOOD, "120 ms is good")
+	check(j.judge(0.3) == RhythmJudge.MISS, "300 ms is a miss")

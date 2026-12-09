@@ -1,0 +1,137 @@
+class_name WeldSim
+extends RefCounted
+## TIG weld along a straight joint on the x axis (centreline at y = 0), in millimetres.
+## The joint is split into samples every SAMPLE mm. Each sample tracks heat, how far the
+## puddle reached on each side (fusion at the toes), and how much filler landed there.
+
+const SAMPLE := 0.5
+const HEAT_IN := 1.45         # heat per second at the torch centre
+const COOL := 0.6             # fraction of heat lost per second
+const HEAT_SIGMA := 1.5       # mm, spread of the arc's heat along the joint
+const MELT := 0.5             # heat needed for a molten puddle
+const OVERHEAT := 1.4         # beyond this: wide bead, heavy heat tint
+const BURN := 1.8             # beyond this: burn-through
+const DAB_VOLUME := 3.0       # fill units per dab (target fill is 1.0 per sample)
+const DAB_SIGMA := 1.0        # mm, spread of a dab along the joint
+const STRIKE_RANGE := 9.0     # mm from the centreline where the arc can be struck
+
+var length: float
+var n: int
+var heat := PackedFloat32Array()
+var max_heat := PackedFloat32Array()
+var fill := PackedFloat32Array()
+var left_cov := PackedFloat32Array()   # most negative y the puddle reached (lower = better)
+var right_cov := PackedFloat32Array()  # most positive y the puddle reached
+var burned := PackedByteArray()
+
+var dimes: Array[Dictionary] = []      # {pos: Vector2, r: float, heat: float}
+var cold_dabs := 0
+var arc_time := 0.0
+
+var arc_on := false
+var torch := Vector2.ZERO
+var puddle_heat := 0.0
+var puddle_radius := 0.0
+
+
+func _init(p_length: float) -> void:
+	length = p_length
+	n = int(round(length / SAMPLE)) + 1
+	heat.resize(n)
+	heat.fill(0.0)
+	max_heat.resize(n)
+	max_heat.fill(0.0)
+	fill.resize(n)
+	fill.fill(0.0)
+	left_cov.resize(n)
+	left_cov.fill(INF)
+	right_cov.resize(n)
+	right_cov.fill(-INF)
+	burned.resize(n)
+	burned.fill(0)
+
+
+func can_strike(p: Vector2) -> bool:
+	return absf(p.y) <= STRIKE_RANGE and p.x >= -2.0 and p.x <= length + 2.0
+
+
+func step(dt: float, want_arc: bool, p: Vector2) -> void:
+	torch = p
+	arc_on = want_arc and can_strike(p)
+	if arc_on:
+		arc_time += dt
+		# Heat goes in less efficiently when the torch is off the joint.
+		var eff := clampf(1.0 - maxf(0.0, absf(p.y) - 2.0) / 7.0, 0.2, 1.0)
+		var i0 := maxi(0, int((p.x - HEAT_SIGMA * 4.0) / SAMPLE))
+		var i1 := mini(n - 1, int((p.x + HEAT_SIGMA * 4.0) / SAMPLE) + 1)
+		for i in range(i0, i1 + 1):
+			var dx := i * SAMPLE - p.x
+			heat[i] += HEAT_IN * eff * exp(-dx * dx / (2.0 * HEAT_SIGMA * HEAT_SIGMA)) * dt
+	var k := exp(-COOL * dt)
+	for i in n:
+		heat[i] *= k
+	puddle_heat = heat_at(p.x) if arc_on else 0.0
+	puddle_radius = radius_for_heat(puddle_heat) if arc_on else 0.0
+	if puddle_radius > 0.0:
+		var r := puddle_radius
+		var i0 := maxi(0, int(ceil((p.x - r) / SAMPLE)))
+		var i1 := mini(n - 1, int(floor((p.x + r) / SAMPLE)))
+		for i in range(i0, i1 + 1):
+			var dx := i * SAMPLE - p.x
+			var half := sqrt(maxf(0.0, r * r - dx * dx))
+			left_cov[i] = minf(left_cov[i], p.y - half)
+			right_cov[i] = maxf(right_cov[i], p.y + half)
+	for i in range(maxi(0, int((p.x - 6.0) / SAMPLE)), mini(n, int((p.x + 6.0) / SAMPLE) + 1)):
+		max_heat[i] = maxf(max_heat[i], heat[i])
+		if heat[i] > BURN and absf(p.y) < 3.0:
+			burned[i] = 1
+
+
+static func radius_for_heat(h: float) -> float:
+	if h < MELT:
+		return 0.0
+	return clampf(2.0 + (h - MELT) * 6.0, 0.0, 6.5)
+
+
+func heat_at(x: float) -> float:
+	var f := clampf(x / SAMPLE, 0.0, n - 1.0)
+	var i := int(f)
+	var j := mini(i + 1, n - 1)
+	return lerpf(heat[i], heat[j], f - i)
+
+
+func is_molten() -> bool:
+	return arc_on and puddle_radius > 0.0
+
+
+## Dab the filler rod into the puddle. Returns false for a cold dab (rod sticks).
+func dab() -> bool:
+	if not is_molten():
+		cold_dabs += 1
+		return false
+	var p := torch
+	var i0 := maxi(0, int((p.x - DAB_SIGMA * 4.0) / SAMPLE))
+	var i1 := mini(n - 1, int((p.x + DAB_SIGMA * 4.0) / SAMPLE) + 1)
+	var weights: Array[float] = []
+	var total := 0.0
+	for i in range(i0, i1 + 1):
+		var dx := i * SAMPLE - p.x
+		var w := exp(-dx * dx / (2.0 * DAB_SIGMA * DAB_SIGMA))
+		weights.append(w)
+		total += w
+	if total > 0.0:
+		for k in weights.size():
+			fill[i0 + k] += DAB_VOLUME * weights[k] / total
+	dimes.append({"pos": p, "r": puddle_radius, "heat": puddle_heat})
+	return true
+
+
+## How much of the weldable length (ignoring run-on/run-off margins) has been fused at all.
+func progress(margin: float) -> float:
+	var i0 := int(margin / SAMPLE)
+	var i1 := n - 1 - i0
+	var done := 0
+	for i in range(i0, i1 + 1):
+		if right_cov[i] > left_cov[i]:
+			done += 1
+	return float(done) / float(i1 - i0 + 1)
