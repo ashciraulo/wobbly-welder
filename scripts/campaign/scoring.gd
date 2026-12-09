@@ -3,10 +3,15 @@ extends RefCounted
 ## Turns the finished plates and weld into a score breakdown with plain-English deductions.
 
 
-static func score(level: Dictionary, plates: Array, weld: WeldSim) -> Dictionary:
+## `bevels` are the end-on BevelGrind edges [left, right]; without them prep is judged from
+## the plates' bevel widths.
+static func score(level: Dictionary, plates: Array, weld: WeldSim, bevels: Array = []) -> Dictionary:
 	var m: Dictionary = level.max_score
 	var sections: Array[Dictionary] = []
-	sections.append(_prep(level, plates, m.prep))
+	if bevels.is_empty():
+		sections.append(_prep(level, plates, m.prep))
+	else:
+		sections.append(_prep_end_on(level, bevels, m.prep))
 	sections.append(_clean(plates, m.clean))
 	sections.append(_weld(level, weld, m.weld))
 	var total := 0
@@ -61,6 +66,52 @@ static func _prep(level: Dictionary, plates: Array, max_pts: int) -> Dictionary:
 			notes.append("%d mm of the %s bevel over %d° (ground past the line)" % [roundi(shallow * mm), names[pi], int(level.bevel_angle + level.angle_tolerance)])
 	var frac := total / plates.size()
 	return {"name": "Prep", "score": roundi(frac * max_pts), "max": max_pts, "notes": notes}
+
+
+## Scores one end-on bevel 0..1, adding plain-English notes.
+static func bevel_quality(level: Dictionary, b: BevelGrind, name: String, notes: Array[String]) -> float:
+	if not b.is_ground():
+		notes.append("The %s plate wasn't beveled" % name)
+		return 0.0
+	var target: float = level.bevel_angle
+	var tol: float = level.angle_tolerance
+	var fit := b.face_fit()
+	var s_angle := 0.0
+	if fit.ok:
+		var a: float = fit.angle
+		var err := absf(a - target)
+		s_angle = 1.0 if err <= tol else clampf(1.0 - (err - tol) / 12.0, 0.0, 1.0)
+		if a > target + tol:
+			notes.append("%s bevel came out at %d° (want %d° ± %d°): too flat, hold the grinder more upright" % [name.capitalize(), roundi(a), int(target), int(tol)])
+		elif a < target - tol:
+			notes.append("%s bevel came out at %d° (want %d° ± %d°): too steep, lay the grinder flatter" % [name.capitalize(), roundi(a), int(target), int(tol)])
+	else:
+		notes.append("%s bevel is barely started" % name.capitalize())
+	var want_land: float = level.land
+	var land := b.land()
+	var land_err := absf(land - want_land)
+	var s_land := 1.0 if land_err <= 0.3 else clampf(1.0 - (land_err - 0.3) / 1.0, 0.0, 1.0)
+	if land < 0.4:
+		s_land = 0.0
+		notes.append("%s root face ground to a knife edge: that burns straight through. Stop before the disc reaches the bench" % name.capitalize())
+	elif land < want_land - 0.3:
+		notes.append("%s root face ground down to %.1f mm (want %.1f mm): stop sooner" % [name.capitalize(), land, want_land])
+	elif land > want_land + 0.3:
+		notes.append("%s root face left at %.1f mm (want %.1f mm): grind a little deeper" % [name.capitalize(), land, want_land])
+	var rms: float = fit.rms if fit.ok else 1.0
+	var s_flat := 1.0 if rms <= 0.03 else clampf(1.0 - (rms - 0.03) / 0.25, 0.0, 1.0)
+	if fit.ok and rms > 0.06:
+		notes.append("%s bevel face is faceted (keep the grinder at one angle)" % name.capitalize())
+	return 0.55 * s_angle + 0.3 * s_land + 0.15 * s_flat
+
+
+static func _prep_end_on(level: Dictionary, bevels: Array, max_pts: int) -> Dictionary:
+	var notes: Array[String] = []
+	var total := 0.0
+	var names := ["left", "right"]
+	for i in bevels.size():
+		total += bevel_quality(level, bevels[i], names[i], notes)
+	return {"name": "Prep", "score": roundi(total / bevels.size() * max_pts), "max": max_pts, "notes": notes}
 
 
 static func _clean(plates: Array, max_pts: int) -> Dictionary:

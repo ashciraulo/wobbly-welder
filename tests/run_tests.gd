@@ -7,9 +7,11 @@ var failures := 0
 
 func _init() -> void:
 	test_bevel_reaches_line()
+	test_end_on_bevel()
 	test_clean_tools()
 	test_good_weld_scores_three_stars()
 	test_sloppy_weld_scores_lower()
+	test_job2_weldable()
 	test_cold_dab()
 	test_input_skip()
 	test_rhythm_track()
@@ -89,6 +91,62 @@ func test_bevel_reaches_line() -> void:
 	check(absf(p.average_bevel_angle() - 30.0) < 3.0, "average angle near 30° (%.1f)" % p.average_bevel_angle())
 
 
+## Grind until the root face reaches `land`, holding the grinder at `angle_fn(t)`.
+func grind_to_land(b: BevelGrind, angle_fn: Callable, land: float) -> void:
+	var t := 0.0
+	while b.land() > land and t < 30.0:
+		b.grind(angle_fn.call(t), 1.0 / 60.0)
+		t += 1.0 / 60.0
+
+
+func test_end_on_bevel() -> void:
+	print("end-on bevel")
+	var level := LevelDefs.get_level("l1_vbutt")
+	var good := BevelGrind.new(level.thickness)
+	grind_to_land(good, func(_t): return 30.0, level.land)
+	var fit := good.face_fit()
+	check(fit.ok and absf(fit.angle - 30.0) < 1.0, "steady 30° grind gives a 30° face (%.1f°)" % fit.angle)
+	check(fit.rms < 0.08, "steady grind is flat (rms %.3f mm)" % fit.rms)
+	check(absf(good.land() - level.land) < 0.1, "stopping at the land leaves it (%.2f mm)" % good.land())
+	var notes: Array[String] = []
+	check(CampaignScoring.bevel_quality(level, good, "left", notes) > 0.95, "good bevel scores full marks")
+	var wobbly := BevelGrind.new(level.thickness)
+	grind_to_land(wobbly, func(t): return 40.0 if t < 2.8 else 22.0, level.land)
+	var wn: Array[String] = []
+	var wq := CampaignScoring.bevel_quality(level, wobbly, "left", wn)
+	check(wobbly.face_fit().rms > good.face_fit().rms * 2.0, "changing the tilt mid-grind leaves facets (rms %.3f)" % wobbly.face_fit().rms)
+	check(wq < 0.9 and wn.any(func(n): return "faceted" in n), "faceted bevel loses points and is called out (%.2f)" % wq)
+	var deep := BevelGrind.new(level.thickness)
+	grind_to_land(deep, func(_t): return 30.0, 0.5)
+	var dn: Array[String] = []
+	CampaignScoring.bevel_quality(level, deep, "right", dn)
+	check(dn.any(func(n): return "stop sooner" in n), "grinding away the land is called out")
+	var flat := BevelGrind.new(level.thickness)
+	grind_to_land(flat, func(_t): return 45.0, level.land)
+	var fn: Array[String] = []
+	CampaignScoring.bevel_quality(level, flat, "left", fn)
+	check(fn.any(func(n): return "too flat" in n), "45° bevel is called too flat")
+	# Carry the bevel to the bench view and wire-wheel only the visible scale (beyond the
+	# bevel): the clean zone should come out fully clean.
+	var plate := PlateSurface.new(level.plate_length, level.plate_width, true, level, 3)
+	plate.repaint_all()
+	plate.apply_bevel(good.bevel_width())
+	var y := good.bevel_width() + 1.0
+	while y < level.clean_zone + 3.0:
+		for pass_i in 3:
+			var x := 0.0
+			while x < plate.length:
+				plate.wire_wheel(Vector2(x, y), WorkpieceView.WHEEL_R, 1.0 / 60.0)
+				x += 0.5
+		y += 2.0
+	check(plate.zone_cleanliness() > 0.98, "no hidden scale left under the bevel (%.2f)" % plate.zone_cleanliness())
+	var knife := BevelGrind.new(level.thickness)
+	grind_to_land(knife, func(_t): return 30.0, 0.0)
+	var kn: Array[String] = []
+	check(CampaignScoring.bevel_quality(level, knife, "left", kn) < 0.72 and kn.any(func(n): return "knife edge" in n), "a knife-edge root costs the whole land score")
+	check(absf(good.bevel_width() - LevelDefs.bevel_target_width(level)) < 0.2, "bevel width on top matches the target (%.2f mm)" % good.bevel_width())
+
+
 func test_clean_tools() -> void:
 	print("clean")
 	var level := LevelDefs.get_level("l1_vbutt")
@@ -114,6 +172,22 @@ func test_good_weld_scores_three_stars() -> void:
 	for s in res.sections:
 		print("    %s %d/%d %s" % [s.name, s.score, s.max, s.notes])
 	check(res.stars == 3, "3 stars (%d / %d)" % [res.score, res.max])
+
+
+func test_job2_weldable() -> void:
+	print("job 2")
+	var level := LevelDefs.get_level("l2_vbutt_8")
+	var plates := make_plates(level)
+	perfect_prep(level, plates)
+	var bevels := [BevelGrind.new(level.thickness), BevelGrind.new(level.thickness)]
+	for b in bevels:
+		grind_to_land(b, func(_t): return level.bevel_angle, level.land)
+	var w := WeldSim.new(level.plate_length)
+	run_weld(w, 1.9, 0.62, 1.2)
+	var res := CampaignScoring.score(level, plates, w, bevels)
+	for sec in res.sections:
+		print("    %s %d/%d %s" % [sec.name, sec.score, sec.max, sec.notes])
+	check(res.stars == 3, "job 2 can be welded for 3 stars with a small weave (%d / %d)" % [res.score, res.max])
 
 
 func test_sloppy_weld_scores_lower() -> void:
@@ -166,6 +240,22 @@ func test_input_skip() -> void:
 		min_r = minf(min_r, w.puddle_radius)
 	check(max_step <= WeldSim.MAX_TRAVEL * dt + 0.001, "torch never jumps faster than MAX_TRAVEL")
 	check(min_r > before * 0.6, "puddle survives a skip (%.2f -> min %.2f mm)" % [before, min_r])
+	# A shaky hand: the pointer jitters +/-1.5 mm every frame while travelling steadily.
+	var wj := WeldSim.new(100.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var xj := 10.0
+	for i in 60:
+		wj.step(dt, true, Vector2(xj, 0))
+	var rmin := INF
+	var rmax := 0.0
+	for i in 420:
+		xj += 2.2 * dt
+		wj.step(dt, true, Vector2(xj + rng.randf_range(-1.5, 1.5), rng.randf_range(-0.5, 0.5)))
+		if i > 240:
+			rmin = minf(rmin, wj.puddle_radius)
+			rmax = maxf(rmax, wj.puddle_radius)
+	check(rmax - rmin < 1.2, "a shaky hand barely changes the puddle (%.2f..%.2f mm)" % [rmin, rmax])
 	# Moving the pointer well away on purpose: the torch goes there promptly, and a dab on
 	# that cold metal is a cold dab (no free filler from the buffer).
 	var cold_before := w.cold_dabs

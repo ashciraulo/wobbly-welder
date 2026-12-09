@@ -202,6 +202,17 @@ func _brush(p: Vector2, radius: float, amount: float, is_grinder: bool) -> float
 	return removed
 
 
+## Sets the bevel ground end-on: `width` along the whole edge with a little natural wander.
+## The grinder takes the scale off the bevel along with the metal.
+func apply_bevel(width: float, phase := 0.0) -> void:
+	for cx in cols:
+		var bw := maxf(0.0, width + 0.12 * sin(cx * 0.05 + phase) * minf(width, 1.0)) if width > 0.0 else 0.0
+		bevel_w[cx] = bw
+		for cy in mini(rows, int(ceil(bw / CELL))):
+			dirt[cy * cols + cx] = 0.0
+	repaint_all()
+
+
 # --- queries -------------------------------------------------------------
 
 func bevel_angle_at(x: float) -> float:
