@@ -5,12 +5,13 @@ extends RefCounted
 ## Distances are pixels of travel (s) and pixels across the joint (y).
 
 const STEP := 4.0           # px of travel between path samples
-const SPREAD := 42.0        # bead width follows the torch swing over this much travel either side (half a weave wave plus a bit)
+const SPREAD := 58.0        # bead width follows the torch swing over this much travel either side (half a weave wave plus a bit)
 const BEAD_R := 15.0        # half-width of a bead laid without weaving
 const PUDDLE_R := 16.0
-const WET_SPAN := 90.0      # an edge stays wetted for this much travel after the puddle touches it
+const WET_SPAN := 110.0     # while weaving, an edge stays wetted for this much travel after the puddle touches it
+const WET_SPAN_NARROW := 30.0   # on a narrow joint there's no swing to wait for, so drifting off shows quickly
 const EDGE_TOL := 4.0
-const WEAVE_WAVE := 80.0    # travel per full side-to-side swing on the weave guide
+const WEAVE_WAVE := 110.0   # travel per full side-to-side swing on the weave guide
 
 var path_s := PackedFloat32Array()
 var path_y := PackedFloat32Array()
@@ -41,12 +42,17 @@ func wet(s: float, y: float, e: Vector2) -> void:
 		wet_bot_s = s
 
 
-func top_wet(s: float) -> bool:
-	return s - wet_top_s <= WET_SPAN
+func top_wet(s: float, span := WET_SPAN) -> bool:
+	return s - wet_top_s <= span
 
 
-func bot_wet(s: float) -> bool:
-	return s - wet_bot_s <= WET_SPAN
+func bot_wet(s: float, span := WET_SPAN) -> bool:
+	return s - wet_bot_s <= span
+
+
+## How long an edge stays wetted on a joint with this gap.
+static func wet_span(gap: float) -> float:
+	return WET_SPAN if needs_weave(gap) else WET_SPAN_NARROW
 
 
 ## Index of the first path sample at or after s.

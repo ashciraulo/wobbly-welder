@@ -1,7 +1,7 @@
 extends Node2D
 ## Endless weld, side-on: the joint scrolls in from the left toward the torch on the right.
-## Filler markers sit on the joint where metal is needed (closer together where the gap is
-## wide, irregular otherwise); dab as each one reaches the weld pool.
+## Filler markers sit on the joint where metal is needed, irregularly spaced; dab as each
+## one reaches the weld pool.
 ## Steer up/down to follow the joint (weave through wide gaps, following the guide).
 ## Bead quality drains on misses; the run ends at zero.
 ##
@@ -43,8 +43,6 @@ var bead := EndlessBead.new()
 var _seg_quality := {}                  # segment index -> 0 fused, 1 one edge (cold lap), 2 off the joint
 var _pops: Array[Dictionary] = []       # floating feedback text {text, color, age, x}
 var _seg_start := 0.0
-var _seg_min := INF
-var _seg_max := -INF
 var _last_lap_msg := -10.0
 var _dab_anim := 0.0
 var _hit_flash := 0.0
@@ -61,7 +59,9 @@ var _overlay: Control
 var _dab_button: Control
 var _table: Node2D
 var _ground_layer: Node2D
+var _ground_detail_layer: Node2D
 var _bead_layer: Node2D
+var _bead_detail_layer: Node2D
 var _tint: Node2D
 var _fx: Node2D
 var _chunks := {}                       # chunk index -> {ground, bead}
@@ -78,10 +78,14 @@ func _ready() -> void:
 	add_child(_table)
 	_ground_layer = Node2D.new()
 	add_child(_ground_layer)
+	_ground_detail_layer = Node2D.new()
+	add_child(_ground_detail_layer)
 	_tint = Painter.new(_draw_tint)
 	add_child(_tint)
 	_bead_layer = Node2D.new()
 	add_child(_bead_layer)
+	_bead_detail_layer = Node2D.new()
+	add_child(_bead_detail_layer)
 	_fx = Painter.new(_draw_fx)
 	add_child(_fx)
 	_add_vignette()
@@ -391,7 +395,7 @@ func _tick(delta: float) -> void:
 	# Wide gaps slow you down, as weaving does for a real welder.
 	base_speed = minf(MAX_SPEED, START_SPEED + t * 1.8)
 	var wide := smoothstep(RhythmTrack.NARROW + 8.0, RhythmTrack.WIDE, track.gap_at(s))
-	speed = base_speed * (1.0 + 0.22 * _speed_noise.get_noise_1d(t * 40.0)) * lerpf(1.0, 0.6, wide)
+	speed = base_speed * (1.0 + 0.22 * _speed_noise.get_noise_1d(t * 40.0)) * lerpf(1.0, 0.5, wide)
 	s += speed * delta
 	_steer(delta)
 	_schedule_notes()
@@ -468,8 +472,9 @@ func _track_fusion() -> void:
 		return
 	var mid := _seg_start + SEG * 0.5
 	var e := track.edges_at(mid)
-	var top_ok := bead.top_wet(s)
-	var bot_ok := bead.bot_wet(s)
+	var span := EndlessBead.wet_span(e.y - e.x)
+	var top_ok := bead.top_wet(s, span)
+	var bot_ok := bead.bot_wet(s, span)
 	var mult := RhythmJudge.multiplier(combo)
 	var q := 0
 	if top_ok and bot_ok:
@@ -477,7 +482,8 @@ func _track_fusion() -> void:
 		quality = minf(100.0, quality + 0.3)
 	elif top_ok or bot_ok:
 		q = 1
-		quality -= 1.2
+		# Skipping the weave on a wide gap costs more than a small wobble on a narrow one.
+		quality -= 2.0 if EndlessBead.needs_weave(e.y - e.x) else 1.2
 		if t - _last_lap_msg > 1.0:
 			_last_lap_msg = t
 			_pop("WEAVE!" if EndlessBead.needs_weave(e.y - e.x) else "COLD LAP", UIKit.ACCENT)
@@ -518,19 +524,28 @@ func _sync_chunks() -> void:
 		if not _chunks.has(k):
 			var g := Painter.new(_draw_ground, k * CHUNK)
 			var b := Painter.new(_draw_bead, k * CHUNK)
+			var gd := Painter.new(_draw_ground_detail, k * CHUNK)
+			var bd := Painter.new(_draw_bead_detail, k * CHUNK)
 			_ground_layer.add_child(g)
+			_ground_detail_layer.add_child(gd)
 			_bead_layer.add_child(b)
-			_chunks[k] = {"ground": g, "bead": b}
+			_bead_detail_layer.add_child(bd)
+			_chunks[k] = [g, gd, b, bd]
 		var pos := Vector2(tx - (k * CHUNK - s), cy)
-		_chunks[k].ground.position = pos
-		_chunks[k].bead.position = pos
+		for node in _chunks[k]:
+			node.position = pos
 	_table.position = Vector2(tx + fposmod(s, HOLE_STEP), 0.0)
-	bead.trim(s - (sz.x - tx) - 80.0)
+	var limit := s - (sz.x - tx) - 80.0
+	bead.trim(limit)
+	var old_seg := int(floorf(limit / SEG))
+	for key in _seg_quality.keys():
+		if key < old_seg:
+			_seg_quality.erase(key)
 
 
 func _free_chunk(k: int) -> void:
-	_chunks[k].ground.queue_free()
-	_chunks[k].bead.queue_free()
+	for node in _chunks[k]:
+		node.queue_free()
 	_chunks.erase(k)
 
 
@@ -540,7 +555,8 @@ func _dirty_bead(ws: float) -> void:
 	var k1 := floori((ws + EndlessBead.SPREAD + 24.0) / CHUNK)
 	for k in range(k0, k1 + 1):
 		if _chunks.has(k):
-			_chunks[k].bead.queue_redraw()
+			_chunks[k][2].queue_redraw()
+			_chunks[k][3].queue_redraw()
 
 
 # --- drawing ---------------------------------------------------------------------
@@ -598,9 +614,16 @@ func _draw_ground(ci: Painter) -> void:
 		_band(ci, xs, edge, side, BEVEL_W - 2.0, BEVEL_W, Color("c3c9d6"))
 	# Dark gap between the plates, a little lighter at the root so it reads as depth.
 	DrawUtil.strip_flat(ci, xs, tops, bots, Color(0.03, 0.02, 0.06))
+
+
+
+## Rust speckles and the weave guide for one chunk, on a layer above all the plates so
+## the next chunk's plates never cover them. Each chunk draws only its own span.
+func _draw_ground_detail(ci: Painter) -> void:
+	var s0 := ci.s0
 	_draw_speckles(ci, s0)
 	# Weave guide: a dotted zig-zag through wide gaps. Follow it and both edges get wetted.
-	ws = ceilf(s0 / 6.0) * 6.0
+	var ws := ceilf(s0 / 6.0) * 6.0
 	while ws < s0 + CHUNK:
 		var g := track.gap_at(ws)
 		if EndlessBead.needs_weave(g):
@@ -652,9 +675,10 @@ func _draw_bead(ci: Painter) -> void:
 	var n := bead.path_s.size()
 	if n < 2:
 		return
-	var i0 := maxi(0, bead.index_at(s0) - 1)
-	var i1 := mini(n - 1, bead.index_at(s0 + CHUNK) + 1)
-	if i1 - i0 < 1:
+	# Each chunk owns the segments that start inside it, so nothing is drawn twice.
+	var i0 := bead.index_at(s0)
+	var i1 := mini(n - 1, bead.index_at(s0 + CHUNK))
+	if i0 >= n or i1 - i0 < 1:
 		return
 	var xs := PackedFloat32Array()
 	var tops := PackedFloat32Array()
@@ -686,22 +710,31 @@ func _draw_bead(ci: Painter) -> void:
 	# Rounded body: dark at the toes, bright along the crown (lit from above).
 	DrawUtil.strip(ci, xs, DrawUtil.shifted(tops, -1.5), DrawUtil.shifted(mids, -2.0), toe, crown)
 	DrawUtil.strip(ci, xs, DrawUtil.shifted(mids, -2.0), DrawUtil.shifted(bots, 1.5), crown, toe)
-	# Fine freeze ripples every few px, then a bold dime for each dab of filler.
-	var i := i0
-	while i <= i1:
+
+
+## Ripples, dimes, dips and blobs for one chunk, on a layer above every chunk's bead body.
+## Each chunk draws only the details that start inside it.
+func _draw_bead_detail(ci: Painter) -> void:
+	var s0 := ci.s0
+	var s1 := s0 + CHUNK
+	var n := bead.path_s.size()
+	if n < 2:
+		return
+	# Fine freeze ripples on every other sample, then a bold dime for each dab of filler.
+	for i in range(bead.index_at(s0), mini(n, bead.index_at(s1))):
 		var ws := bead.path_s[i]
-		if ws >= s0 - 4.0 and ws < s0 + CHUNK + 4.0:
-			_ripple(ci, -(ws - s0), tops[i - i0], bots[i - i0], 1.4, Color(0.1, 0.1, 0.2, 0.22), Color(1, 1, 1, 0.22))
-		i += 2
+		if int(roundf(ws / EndlessBead.STEP)) % 2 == 0:
+			var e := bead.extents(i)
+			_ripple(ci, -(ws - s0), e.x, e.y, 1.4, Color(0.1, 0.1, 0.2, 0.22), Color(1, 1, 1, 0.22))
 	for r in bead.ripples:
 		var ws: float = r.s
-		if ws < s0 - 40.0 or ws > s0 + CHUNK + 40.0:
+		if ws < s0 or ws >= s1:
 			continue
 		var e := bead.extents_at(ws)
 		var strong: bool = r.kind == "perfect"
 		_ripple(ci, -(ws - s0), e.x, e.y, 2.6, Color(0.2, 0.18, 0.25, 0.55), Color(1, 1, 1, 0.75 if strong else 0.5))
 	for cs in bead.craters:
-		if cs < s0 - 40.0 or cs > s0 + CHUNK + 40.0:
+		if cs < s0 or cs >= s1:
 			continue
 		var e := bead.extents_at(cs)
 		if e == Vector2.ZERO:
@@ -716,7 +749,7 @@ func _draw_bead(ci: Painter) -> void:
 		ci.draw_arc(Vector2.ZERO, r - 1.0, PI * 0.15, PI * 0.85, 10, Color(1, 1, 1, 0.45), 1.5)
 		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	for b in bead.blobs:
-		if b.x < s0 - 40.0 or b.x > s0 + CHUNK + 40.0:
+		if b.x < s0 or b.x >= s1:
 			continue
 		var p := Vector2(-(b.x - s0), b.y)
 		ci.draw_circle(p + Vector2(2, 3), 19.0, Color(0.02, 0.0, 0.1, 0.4))
@@ -766,8 +799,9 @@ func _draw_fx(ci: Painter) -> void:
 	# Ring feedback: its top half shows the top edge, its bottom half the bottom edge.
 	# Green while the puddle is wetting that edge; flashing red with an arrow when it isn't.
 	var playing := state == State.PLAYING
-	var top_ok := (not playing) or bead.top_wet(s)
-	var bot_ok := (not playing) or bead.bot_wet(s)
+	var span := EndlessBead.wet_span(track.gap_at(s))
+	var top_ok := (not playing) or bead.top_wet(s, span)
+	var bot_ok := (not playing) or bead.bot_wet(s, span)
 	var rr := 30.0 * pulse
 	ci.draw_arc(tp, rr, 0, TAU, 40, INK, 10.0, true)
 	ci.draw_arc(tp, rr, PI + 0.12, TAU - 0.12, 20, _edge_col(top_ok), 6.0, true)

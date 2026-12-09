@@ -172,7 +172,8 @@ func test_endless_weave() -> void:
 	for i in 400:
 		var s := i * 3.0
 		b.wet(s, EndlessBead.weave_offset(s, gap), e)
-		if s > EndlessBead.WEAVE_WAVE and not (b.top_wet(s) and b.bot_wet(s)):
+		var span := EndlessBead.wet_span(gap)
+		if s > EndlessBead.WEAVE_WAVE and not (b.top_wet(s, span) and b.bot_wet(s, span)):
 			ok = false
 	check(ok, "following the weave guide keeps both edges wetted")
 	var bead_ok := true
@@ -192,5 +193,12 @@ func test_endless_weave() -> void:
 	var ne := Vector2(-RhythmTrack.NARROW * 0.5, RhythmTrack.NARROW * 0.5)
 	for i in 400:
 		narrow.wet(i * 3.0, 9.0 * sin(i * 0.05), ne)
-	check(narrow.top_wet(1200.0) and narrow.bot_wet(1200.0), "a narrow gap needs no weave, with some slack for wobble")
+	var ns := EndlessBead.wet_span(RhythmTrack.NARROW)
+	check(narrow.top_wet(1200.0, ns) and narrow.bot_wet(1200.0, ns), "a narrow gap needs no weave, with some slack for wobble")
 	check(not EndlessBead.needs_weave(RhythmTrack.NARROW) and EndlessBead.needs_weave(RhythmTrack.WIDE), "weave guide only on wide gaps")
+	var drift := EndlessBead.new()
+	for i in 100:
+		drift.wet(i * 3.0, 0.0, ne)
+	for i in range(100, 120):
+		drift.wet(i * 3.0, 40.0, ne)
+	check(not drift.top_wet(359.0, ns), "drifting off a narrow joint shows within 30 px of travel")

@@ -420,8 +420,10 @@ func _draw_weld() -> void:
 			e.a = 0.0
 			fade[i] = e
 		else:
-			hot[i] = Color(0, 0, 0, 0)
-			fade[i] = Color(0, 0, 0, 0)
+			var cold := _heat_color(h)
+			cold.a = 0.0
+			hot[i] = cold
+			fade[i] = cold
 		if weld.right_cov[i] > weld.left_cov[i]:
 			any_track = true
 			left[i] = weld.left_cov[i]
