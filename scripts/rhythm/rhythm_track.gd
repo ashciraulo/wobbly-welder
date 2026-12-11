@@ -5,6 +5,13 @@ extends RefCounted
 
 const NARROW := 16.0
 const WIDE := 64.0
+# Travel speed ramp (px/s), tuned so a good player's run lasts about five minutes (a couple
+# of goes in a lunch break): it climbs RAMP_GAIN over RAMP_TIME seconds, gently at first.
+const START_SPEED := 110.0
+const MAX_SPEED := 340.0
+const RAMP_TIME := 300.0
+const RAMP_GAIN := 170.0
+const RAMP_CURVE := 1.15
 
 ## Scales how far the joint wanders sideways (1 = full width).
 var amp_scale := 1.0
@@ -23,11 +30,17 @@ func _init(seed: int) -> void:
 
 ## Sideways offset of the joint centreline from the middle of the screen.
 func center_at(s: float) -> float:
-	var amp := 50.0 + minf(110.0, s / 60.0)
+	# Wiggle grows over roughly the first four minutes of a run (~44,000 px of travel).
+	var amp := 50.0 + minf(110.0, s / 400.0)
 	return (_path.get_noise_1d(s) * amp * 1.8 + sin(s * 0.0035) * amp * 0.35) * amp_scale
 
 
 ## Gap between the plates. Wide stretches need a weave.
+## Travel speed (before surges and weave slow-downs) after `time` seconds of a run.
+static func base_speed_at(time: float) -> float:
+	return minf(MAX_SPEED, START_SPEED + RAMP_GAIN * pow(maxf(time, 0.0) / RAMP_TIME, RAMP_CURVE))
+
+
 func gap_at(s: float) -> float:
 	var v := _gap.get_noise_1d(s)
 	# No wide sections right at the start; ease them in.

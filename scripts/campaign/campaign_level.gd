@@ -20,7 +20,7 @@ const STAGE_INFO := {
 	},
 	Stage.WELD: {
 		"index": 2,
-		"hint": "Hold to strike the arc and travel left to right. Tap DAB to feed filler into the puddle!",
+		"hint": "Hold to strike the arc and travel left to right. Tap DAB to feed filler into the puddle! Shaky hands? Keep steering the torch back onto the joint.",
 		"tools": [T.TORCH],
 		"next": "FINISH",
 	},
@@ -82,6 +82,9 @@ func _ready() -> void:
 	for p: PlateSurface in plates:
 		p.repaint_all()
 	weld = WeldSim.new(L)
+	# Wobbly hands: gentler on the tutorial job, a job card can override with "wobble".
+	weld.wobble = float(level.get("wobble", 0.6 if _tutorial() else 1.0))
+	weld.seed_wobble(int(level.seed) + 7)
 	view = WorkpieceView.new()
 	add_child(view)
 	view.setup(level, plates, weld)

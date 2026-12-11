@@ -16,8 +16,7 @@ const PUDDLE_R := EndlessBead.PUDDLE_R
 const SEG := 24.0              # px of travel judged at a time for fusion
 const CHUNK := 440.0           # px of joint per pre-drawn chunk
 const HOLE_STEP := 110.0       # fixture table hole pitch
-const START_SPEED := 110.0
-const MAX_SPEED := 300.0
+const START_SPEED := RhythmTrack.START_SPEED
 const FIRST_MARK := 520.0       # px of joint before the first filler marker
 
 var track := RhythmTrack.new(randi())
@@ -393,7 +392,7 @@ func _tick(delta: float) -> void:
 	t += delta
 	# Travel speed creeps up, and surges/eases a little so timing never settles into a beat.
 	# Wide gaps slow you down, as weaving does for a real welder.
-	base_speed = minf(MAX_SPEED, START_SPEED + t * 1.8)
+	base_speed = RhythmTrack.base_speed_at(t)
 	var wide := smoothstep(RhythmTrack.NARROW + 8.0, RhythmTrack.WIDE, track.gap_at(s))
 	speed = base_speed * (1.0 + 0.22 * _speed_noise.get_noise_1d(t * 40.0)) * lerpf(1.0, 0.5, wide)
 	s += speed * delta

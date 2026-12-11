@@ -14,6 +14,8 @@ func _init() -> void:
 	test_job2_weldable()
 	test_cold_dab()
 	test_input_skip()
+	test_torch_wander()
+	test_endless_ramp()
 	test_two_thumbs()
 	test_rhythm_track()
 	test_endless_weave()
@@ -279,6 +281,60 @@ func test_input_skip() -> void:
 		if i > 60:
 			peak = maxf(peak, absf(wv.torch.y))
 	check(peak > 3.4, "a 1.5 Hz +/-4 mm weave keeps most of its swing (%.2f mm)" % peak)
+
+
+func test_torch_wander() -> void:
+	print("torch wander")
+	var dt := 1.0 / 60.0
+	# Hands off: holding the pointer dead on the joint, a wobbly torch wanders off it.
+	var w := WeldSim.new(200.0)
+	w.wobble = 1.0
+	w.seed_wobble(11)
+	var worst := 0.0
+	var max_step := 0.0
+	var prev := Vector2.ZERO
+	for i in 600:
+		w.step(dt, true, Vector2(10.0 + i * dt * 2.0, 0))
+		if i > 0:
+			max_step = maxf(max_step, w.torch.distance_to(prev) - 2.0 * dt)
+		prev = w.torch
+		worst = maxf(worst, absf(w.torch.y))
+	check(worst > 3.0, "left alone, the torch wanders off the joint (%.2f mm)" % worst)
+	check(worst <= WeldSim.WANDER_MAX + 1.0, "but not absurdly far (%.2f mm)" % worst)
+	check(max_step < 0.25, "the wander slides smoothly, no jumps (max %.3f mm/frame)" % max_step)
+	# Steering back: a player who sees the torch off the joint and corrects keeps it close.
+	var c := WeldSim.new(200.0)
+	c.wobble = 1.0
+	c.seed_wobble(11)
+	var aim_y := 0.0
+	var off := 0.0
+	for i in 600:
+		# React with a little lag, like a person: nudge the pointer against the drift.
+		aim_y -= c.torch.y * 6.0 * dt
+		c.step(dt, true, Vector2(10.0 + i * dt * 2.0, aim_y))
+		if i > 60:
+			off = maxf(off, absf(c.torch.y))
+	check(off < 2.0, "steering against the drift keeps it on the joint (%.2f mm)" % off)
+	# Releasing the trigger and striking again starts where you point.
+	w.step(dt, false, Vector2(50, 0))
+	w.step(dt, true, Vector2(50, 0))
+	check(w.torch.is_equal_approx(Vector2(50, 0)), "a fresh strike starts at the pointer")
+	# A steady torch (wobble 0) doesn't wander at all.
+	var s := WeldSim.new(100.0)
+	for i in 300:
+		s.step(dt, true, Vector2(10.0 + i * dt * 2.0, 0))
+	check(absf(s.torch.y) < 0.001, "wobble 0 stays put")
+
+
+func test_endless_ramp() -> void:
+	print("endless ramp")
+	var RM := RhythmTrack
+	var at1: float = RM.base_speed_at(60.0)
+	var at5: float = RM.base_speed_at(300.0)
+	# The old ramp hit 218 px/s at one minute, which most players couldn't survive.
+	check(at1 < 150.0, "one minute in is still comfortable (%.0f px/s)" % at1)
+	check(at5 > 250.0 and at5 < 300.0, "five minutes in is at the old one-minute-plus speed (%.0f px/s)" % at5)
+	check(RM.base_speed_at(1000.0) == RM.MAX_SPEED, "speed tops out")
 
 
 func test_rhythm_track() -> void:
