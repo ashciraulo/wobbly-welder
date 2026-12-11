@@ -94,6 +94,20 @@ static func draw(ci: CanvasItem, kind: String, c: Vector2, s: float, t := 0.0) -
 			else:
 				ci.draw_line(c + Vector2(14, -14) * u, c + Vector2(38, 14) * u, UIKit.RED, 7 * u)
 				ci.draw_line(c + Vector2(38, -14) * u, c + Vector2(14, 14) * u, UIKit.RED, 7 * u)
+		"music_on", "music_off":
+			# Two beamed eighth notes.
+			var stem_l := c + Vector2(-10, 16) * u
+			var stem_r := c + Vector2(22, 10) * u
+			_poly(ci, PackedVector2Array([stem_l + Vector2(0, -44) * u, stem_r + Vector2(0, -44) * u, stem_r + Vector2(0, -32) * u, stem_l + Vector2(0, -32) * u]), UIKit.CREAM)
+			ci.draw_line(stem_l + Vector2(0, -44) * u, stem_l, UIKit.CREAM, 6 * u)
+			ci.draw_line(stem_r + Vector2(0, -44) * u, stem_r, UIKit.CREAM, 6 * u)
+			for h in [stem_l, stem_r]:
+				ci.draw_set_transform(h + Vector2(-9, 0) * u, -0.4, Vector2(1.0, 0.72))
+				ci.draw_circle(Vector2.ZERO, 12 * u, UIKit.CREAM)
+				ci.draw_set_transform(Vector2.ZERO)
+			if kind == "music_off":
+				ci.draw_line(c + Vector2(-32, -30) * u, c + Vector2(32, 30) * u, UIKit.INK, 13 * u)
+				ci.draw_line(c + Vector2(-32, -30) * u, c + Vector2(32, 30) * u, UIKit.RED, 7 * u)
 		"check":
 			ci.draw_polyline(PackedVector2Array([c + Vector2(-26, 0) * u, c + Vector2(-8, 18) * u, c + Vector2(26, -20) * u]), INK, 16 * u)
 			ci.draw_polyline(PackedVector2Array([c + Vector2(-26, 0) * u, c + Vector2(-8, 18) * u, c + Vector2(26, -20) * u]), Color.WHITE, 9 * u)

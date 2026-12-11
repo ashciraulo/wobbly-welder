@@ -71,6 +71,7 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	level = LevelDefs.get_level(GameState.current_level_id)
+	Music.play("campaign")
 	_rng.seed = int(level.seed)
 	var L: float = level.plate_length
 	var W: float = level.plate_width
@@ -538,6 +539,9 @@ func _show_pause() -> void:
 	var restart := UIKit.button("RESTART JOB", Vector2(340, 80), 30, UIKit.BLUE)
 	restart.pressed.connect(func(): get_tree().reload_current_scene())
 	box.add_child(restart)
+	var sound := UIKit.button("SOUND", Vector2(340, 80), 30, UIKit.PINK)
+	sound.pressed.connect(func(): _set_overlay(UIKit.overlay(AudioSettings.panel(_show_pause))))
+	box.add_child(sound)
 	var menu := UIKit.button("MAIN MENU", Vector2(340, 80), 30, UIKit.PURPLE)
 	menu.pressed.connect(func(): GameState.goto("res://scenes/main_menu.tscn"))
 	box.add_child(menu)

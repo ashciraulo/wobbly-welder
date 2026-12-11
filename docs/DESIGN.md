@@ -21,6 +21,7 @@ Status: living document. Sections marked **(open question)** need a decision fro
 - **Base resolution:** 1280x720, `canvas_items` stretch with `expand` aspect so wide phones just see more bench.
 - **Art:** procedural for now (drawn with `_draw()` and generated images). No external assets needed to play.
 - **Audio:** procedural (generated noise loops for the arc, grinder, wire wheel, spray, rod dabs). Real recordings can replace them later.
+- **Music:** three original loops, composed and synthesised by `tools/music/compose.py` (no samples, no third-party licences): *Shop Floor Shuffle* (menu, oom-pah kazoo swing), *Bench Time* (campaign, mellow vibes) and *Bead Runner* (endless, sneaky caper). The endless track avoids a hard backbeat since dab timing is deliberately irregular. Music dips while the grinder or wire wheel runs. Volumes for music and sound effects are saved and set from the "Turn it up!" panel (main menu music button, campaign pause → Sound). Re-run the script to regenerate `assets/music/*.ogg`.
 
 ## 2. Camera / view
 
@@ -123,7 +124,7 @@ Not a rhythm game: there is no beat or tempo. The Guitar Hero comparison is only
 ```
 project.godot
 scenes/                 tiny .tscn files that just attach a root script
-scripts/autoload/       GameState (save data, level list), Sfx (procedural sounds)
+scripts/autoload/       GameState (save data, level list), Sfx (procedural sounds), Music (tracks, buses, volume)
 scripts/core/           shared helpers (input, surface grids)
 scripts/campaign/       level data, plate surface sim, weld sim, scoring, level scene
 scripts/rhythm/         endless weld mode (track, bead, timing judge, scene)

@@ -43,5 +43,15 @@ func record_high_score(mode: String, score: int) -> bool:
 	return false
 
 
+func get_setting(section: String, key: String, default: Variant) -> Variant:
+	return _cfg.get_value("settings_" + section, key, default)
+
+
+func set_setting(section: String, key: String, value: Variant, save := true) -> void:
+	_cfg.set_value("settings_" + section, key, value)
+	if save:
+		_cfg.save(SAVE_PATH)
+
+
 func goto(scene_path: String) -> void:
 	get_tree().call_deferred("change_scene_to_file", scene_path)
