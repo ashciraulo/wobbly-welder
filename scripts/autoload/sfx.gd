@@ -1,15 +1,16 @@
 extends Node
 ## Procedurally generated sound effects, so the game needs no audio files yet.
-## Loops: arc, grinder, wirewheel, spray, rag. One-shots: dab, tick, perfect, good, miss, star, clunk.
+## Volume is set on the "SFX" bus (see Music). Loops: arc, grinder, wirewheel, spray, rag. One-shots: dab, tick, perfect, good, miss, star, clunk.
 
 const RATE := 22050
+## Loud loops that push the background music down while they run.
+const DUCKS_MUSIC := ["arc", "grinder", "wirewheel"]
 
 var _streams: Dictionary = {}
 var _loops: Dictionary = {}
 var _oneshot_pool: Array[AudioStreamPlayer] = []
 var _pool_index := 0
 var _rng := RandomNumberGenerator.new()
-var muted := false
 
 
 func _ready() -> void:
@@ -30,10 +31,12 @@ func _ready() -> void:
 		var p := AudioStreamPlayer.new()
 		p.stream = _streams[name]
 		p.volume_db = -80.0
+		p.bus = "SFX"
 		add_child(p)
 		_loops[name] = {"player": p, "on": false}
 	for i in 8:
 		var p := AudioStreamPlayer.new()
+		p.bus = "SFX"
 		add_child(p)
 		_oneshot_pool.append(p)
 
@@ -44,7 +47,9 @@ func loop(name: String, on: bool, volume_db: float = -6.0, pitch: float = 1.0) -
 		return
 	var entry: Dictionary = _loops[name]
 	var p: AudioStreamPlayer = entry.player
-	if on and not muted:
+	if name in DUCKS_MUSIC:
+		Music.duck(name, on)
+	if on:
 		p.volume_db = volume_db
 		p.pitch_scale = clampf(pitch, 0.25, 4.0)
 		if not p.playing:
@@ -60,7 +65,7 @@ func stop_all_loops() -> void:
 
 
 func play(name: String, volume_db: float = -4.0, pitch: float = 1.0) -> void:
-	if muted or not _streams.has(name):
+	if not _streams.has(name):
 		return
 	var p := _oneshot_pool[_pool_index]
 	_pool_index = (_pool_index + 1) % _oneshot_pool.size()

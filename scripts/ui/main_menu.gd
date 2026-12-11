@@ -69,14 +69,13 @@ func _ready() -> void:
 	robot.disabled = true
 	cards.add_child(robot)
 
-	_sound_btn = HudWidgets.IconButton.new("sound_off" if Sfx.muted else "sound_on", 70.0, UIKit.PURPLE)
+	_sound_btn = HudWidgets.IconButton.new("music_on" if Music.get_music_volume() > 0.0 else "music_off", 70.0, UIKit.PURPLE)
 	_sound_btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	_sound_btn.offset_left = -92
 	_sound_btn.offset_top = 14
-	_sound_btn.pressed.connect(func():
-		Sfx.muted = not Sfx.muted
-		_sound_btn.icon_kind = "sound_off" if Sfx.muted else "sound_on")
+	_sound_btn.pressed.connect(_show_audio)
 	add_child(_sound_btn)
+	Music.play("menu")
 
 	if not OS.has_feature("web") and not OS.has_feature("mobile"):
 		var quit := UIKit.button("QUIT", Vector2(130, 60), 22, UIKit.NIGHT_2)
@@ -84,6 +83,16 @@ func _ready() -> void:
 		quit.position = Vector2(18, 18)
 		quit.pressed.connect(func(): get_tree().quit())
 		add_child(quit)
+
+
+func _show_audio() -> void:
+	var holder: Array[Control] = []
+	var ov := UIKit.overlay(AudioSettings.panel(func():
+		_sound_btn.icon_kind = "music_on" if Music.get_music_volume() > 0.0 else "music_off"
+		_sound_btn.queue_redraw()
+		holder[0].queue_free()))
+	holder.append(ov)
+	add_child(ov)
 
 
 ## The job board: pick a campaign job.

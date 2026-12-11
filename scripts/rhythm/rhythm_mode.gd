@@ -68,6 +68,7 @@ var _chunks := {}                       # chunk index -> {ground, bead}
 
 func _ready() -> void:
 	_rng.randomize()
+	Music.play("endless")
 	track.amp_scale = 0.6
 	_speed_noise.seed = _rng.randi()
 	_speed_noise.frequency = 0.01

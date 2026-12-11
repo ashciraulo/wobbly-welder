@@ -19,6 +19,7 @@ func _init() -> void:
 	test_two_thumbs()
 	test_rhythm_track()
 	test_endless_weave()
+	test_music()
 	print("\n%s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
 
@@ -455,3 +456,10 @@ func test_two_thumbs() -> void:
 	p.handle(_touch(1, Vector2(160, 500), true))
 	p.handle(_drag(1, Vector2(170, 300), Vector2(10, -200)))
 	check(p.consume_delta() == Vector2.ZERO and p.finger_pos == Vector2(1000, 394), "dab finger drag doesn't steer")
+
+
+func test_music() -> void:
+	print("music")
+	for track: String in MusicTracks.TRACKS:
+		var stream := load(MusicTracks.TRACKS[track]) as AudioStreamOggVorbis
+		check(stream != null and stream.get_length() > 45.0, "%s track loads and is a decent length" % track)
