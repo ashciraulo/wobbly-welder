@@ -3,8 +3,9 @@ extends Node
 ## Volume is set on the "SFX" bus (see Music). Loops: arc, grinder, wirewheel, spray, rag. One-shots: dab, tick, perfect, good, miss, star, clunk.
 
 const RATE := 22050
-## Loud loops that push the background music down while they run.
-const DUCKS_MUSIC := ["arc", "grinder", "wirewheel"]
+## Loud loops that push the background music down while they run. Not the arc: endless
+## mode keeps it on for the whole run.
+const DUCKS_MUSIC := ["grinder", "wirewheel"]
 
 var _streams: Dictionary = {}
 var _loops: Dictionary = {}

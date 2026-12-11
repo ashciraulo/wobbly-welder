@@ -262,7 +262,8 @@ def write_ogg(name, stereo):
         w.setframerate(SR)
         w.writeframes(pcm.tobytes())
     dest = os.path.abspath(os.path.join(OUT, name + ".ogg"))
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav_path, "-c:a", "libvorbis",
+    # 24 kHz keeps the web build light: Godot's web export decodes each track to raw PCM.
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav_path, "-ar", "24000", "-c:a", "libvorbis",
                     "-q:a", "3", "-map_metadata", "-1", dest], check=True)
     os.unlink(wav_path)
     print("wrote", dest, f"{len(stereo) / SR:.1f}s", f"{os.path.getsize(dest) // 1024} KB")
@@ -376,9 +377,9 @@ def bead_runner():
     # Sneaky caper feel. Deliberately no hard clicks or snare backbeat, since endless
     # dabs are irregular and the music shouldn't suggest tapping in time with it.
     tr = Track(bpm=126, bars=48, swing=0.35)
-    A = ["Am", "Am6", "Dm", "E7", "Am", "F E7", "Am", "E7"]
+    A = ["Am", "Am", "Dm", "E7", "Am", "F E7", "Am", "E7"]
     B = ["F", "G", "C", "Am", "Dm", "E7", "Am", "E7"]
-    C = ["Dm", "Am", "Dm", "Am", "F", "E7", "F", "E7"]
+    C = ["Dm", "Am", "Dm", "E7", "F", "E7", "F", "E7"]
     prog = A + A + B + A + C + A
     melA = ["A4 . C5 . E5 . D#5 E5", "F5 E5 . C5 . A4 . .", "D5 . F5 . A5 . G#5 A5", "B5 A5 . G#5 . E5 . .",
             "C5 B4 C5 E5 A5 - E5 -", "F5 - E5 - D5 - B4 -", "C5 . A4 . E4 . . .", "G#4 - B4 - D5 - . ."]

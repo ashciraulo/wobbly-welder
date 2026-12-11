@@ -5,7 +5,7 @@ extends Node
 
 const TRACKS := MusicTracks.TRACKS
 const FADE := 0.8
-## How far the music dips while a loud tool (arc, grinder) is running.
+## How far the music dips while a loud prep tool (grinder, wire wheel) is running.
 const DUCK_DB := -7.0
 const DEFAULT_MUSIC := 0.7
 const DEFAULT_SFX := 1.0
@@ -13,6 +13,7 @@ const DEFAULT_SFX := 1.0
 var current := ""
 var _players: Array[AudioStreamPlayer] = []
 var _active := 0
+var _fade: Tween
 var _duckers: Dictionary = {}
 var _duck_db := 0.0
 var _music_bus := -1
@@ -36,11 +37,14 @@ func _ready() -> void:
 func play(track: String) -> void:
 	if track == current or not TRACKS.has(track):
 		return
-	current = track
 	var stream := load(TRACKS[track]) as AudioStreamOggVorbis
 	if stream == null:
 		return
+	current = track
 	stream.loop = true
+	# A fade still running from a quick previous switch would otherwise stop the new track.
+	if _fade:
+		_fade.kill()
 	var old := _players[_active]
 	_active = 1 - _active
 	var p := _players[_active]
@@ -48,6 +52,7 @@ func play(track: String) -> void:
 	p.volume_db = -40.0
 	p.play()
 	var tw := create_tween().set_parallel()
+	_fade = tw
 	tw.tween_property(p, "volume_db", 0.0, FADE).set_ease(Tween.EASE_OUT)
 	if old.playing:
 		tw.tween_property(old, "volume_db", -60.0, FADE).set_ease(Tween.EASE_IN)
@@ -56,11 +61,15 @@ func play(track: String) -> void:
 
 func stop() -> void:
 	current = ""
+	if _fade:
+		_fade.kill()
+	_fade = create_tween().set_parallel()
 	for p in _players:
 		if p.playing:
-			var tw := create_tween()
-			tw.tween_property(p, "volume_db", -60.0, FADE)
-			tw.tween_callback(p.stop)
+			_fade.tween_property(p, "volume_db", -60.0, FADE)
+	_fade.chain().tween_callback(func():
+		for p in _players:
+			p.stop())
 
 
 ## Lower the music while something loud is going (keyed so overlapping tools don't fight).
