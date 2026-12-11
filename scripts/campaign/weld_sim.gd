@@ -23,6 +23,15 @@ const JUMP_TIME := 0.12       # s: ...for this long, it's a deliberate move, so 
 const POOL_TIME := 0.25       # s: the puddle is a blob of molten metal with its own heat, so it
                               # grows and shrinks over about this long instead of jumping with the torch
 const DAB_MIN_LOCAL := MELT   # metal right under the arc must be molten for a dab to take
+# Wobbly hands: while the arc is on, the torch wanders off the pointer and the player has to
+# keep steering it back. The drift's velocity is a smooth random walk (so it slides rather than
+# shakes), with the odd lurch, and is reined in softly once it gets a long way off.
+const WANDER_SPEED := 2.2     # mm/s, typical sideways drift speed at wobble 1
+const WANDER_TIME := 0.9      # s, how long the drift keeps heading the same way
+const WANDER_ALONG := 0.35    # drift along the joint, relative to across it
+const WANDER_MAX := 7.0       # mm, beyond this the drift is reined back in
+const LURCH_EVERY := Vector2(3.0, 7.0)  # s between lurches (random in this range)
+const LURCH_KICK := 4.5       # mm/s sideways kick of a lurch at wobble 1
 
 var length: float
 var n: int
@@ -44,6 +53,13 @@ var puddle_radius := 0.0
 var shown_radius := 0.0         # the puddle as drawn (same as puddle_radius)
 var local_heat := 0.0           # heat of the metal right under the arc this instant
 var _far_time := 0.0
+## How wobbly the welder's hands are (0 = rock steady). Set per job.
+var wobble := 0.0
+var drift := Vector2.ZERO       # where the torch has wandered to, relative to the pointer
+var _drift_v := Vector2.ZERO
+var _follow := Vector2.ZERO     # the smoothed pointer the torch follows before drifting
+var _lurch_in := 4.0
+var _rng := RandomNumberGenerator.new()
 
 
 func _init(p_length: float) -> void:
@@ -63,6 +79,11 @@ func _init(p_length: float) -> void:
 	burned.fill(0)
 
 
+func seed_wobble(seed: int) -> void:
+	_rng.seed = seed
+	_lurch_in = _rng.randf_range(LURCH_EVERY.x, LURCH_EVERY.y)
+
+
 func can_strike(p: Vector2) -> bool:
 	return absf(p.y) <= STRIKE_RANGE and p.x >= -2.0 and p.x <= length + 2.0
 
@@ -72,14 +93,27 @@ func can_strike(p: Vector2) -> bool:
 ## short, quick move rather than a teleport onto cold metal.
 func step(dt: float, want_arc: bool, aim: Vector2) -> void:
 	var p := aim
-	if arc_on and want_arc and dt > 0.0:
-		_far_time = _far_time + dt if absf(aim.x - torch.x) > JUMP_DIST else 0.0
+	var welding := arc_on and want_arc and dt > 0.0
+	if welding:
+		_far_time = _far_time + dt if absf(aim.x - _follow.x) > JUMP_DIST else 0.0
 		if _far_time <= JUMP_TIME:
-			var ex := lerpf(torch.x, aim.x, 1.0 - exp(-dt / FOLLOW_TIME))
-			var step_x := clampf(ex - torch.x, -MAX_TRAVEL * dt, MAX_TRAVEL * dt)
-			p = Vector2(torch.x + step_x, lerpf(torch.y, aim.y, 1.0 - exp(-dt / FOLLOW_TIME_Y)))
+			var ex := lerpf(_follow.x, aim.x, 1.0 - exp(-dt / FOLLOW_TIME))
+			var step_x := clampf(ex - _follow.x, -MAX_TRAVEL * dt, MAX_TRAVEL * dt)
+			p = Vector2(_follow.x + step_x, lerpf(_follow.y, aim.y, 1.0 - exp(-dt / FOLLOW_TIME_Y)))
+		_wander(dt)
 	else:
 		_far_time = 0.0
+		drift = Vector2.ZERO   # a fresh strike starts where you point
+		_drift_v = Vector2.ZERO
+	_follow = p
+	if welding:
+		# The wander alone never carries the torch out of arc range: only the pointer can.
+		var lim := STRIKE_RANGE - 0.5
+		var y := clampf(p.y + drift.y, -maxf(lim, absf(p.y)), maxf(lim, absf(p.y)))
+		if y != p.y + drift.y:
+			drift.y = y - p.y
+			_drift_v.y = 0.0
+	p += drift
 	torch = p
 	var was_on := arc_on
 	arc_on = want_arc and can_strike(p)
@@ -117,6 +151,32 @@ func step(dt: float, want_arc: bool, aim: Vector2) -> void:
 		max_heat[i] = maxf(max_heat[i], heat[i])
 		if heat[i] > BURN and absf(p.y) < 3.0:
 			burned[i] = 1
+
+
+## Advance the torch's wander: a smooth random walk in velocity (Ornstein-Uhlenbeck), so it
+## slides off steadily in one direction for a while, plus an occasional lurch.
+func _wander(dt: float) -> void:
+	if wobble <= 0.0:
+		drift = Vector2.ZERO
+		return
+	var k := exp(-dt / WANDER_TIME)
+	var sigma := WANDER_SPEED * wobble * sqrt(1.0 - k * k)
+	_drift_v = _drift_v * k + Vector2(_rng.randfn() * WANDER_ALONG, _rng.randfn()) * sigma
+	_lurch_in -= dt
+	if _lurch_in <= 0.0:
+		_lurch_in = _rng.randf_range(LURCH_EVERY.x, LURCH_EVERY.y)
+		# Lurch away from the joint if already off it, otherwise either way.
+		var side := signf(drift.y) if absf(drift.y) > 1.0 else (1.0 if _rng.randf() < 0.5 else -1.0)
+		_drift_v.y += side * LURCH_KICK * wobble
+	drift += _drift_v * dt
+	# Rein it in once it's far off (the welder's hand isn't *that* bad).
+	var lim := Vector2(WANDER_MAX * WANDER_ALONG, WANDER_MAX)
+	for a in 2:
+		var over := absf(drift[a]) - lim[a]
+		if over > 0.0:
+			drift[a] -= signf(drift[a]) * over * minf(1.0, dt * 4.0)
+			if signf(_drift_v[a]) == signf(drift[a]):
+				_drift_v[a] *= exp(-dt * 6.0)
 
 
 static func radius_for_heat(h: float) -> float:
