@@ -20,7 +20,7 @@ const STAGE_INFO := {
 	},
 	Stage.WELD: {
 		"index": 2,
-		"hint": "Hold to strike the arc and travel left to right. Tap DAB to feed filler into the puddle! Shaky hands? Keep steering the torch back onto the joint.",
+		"hint": "Hold to strike the arc and travel left to right. Tap DAB to feed filler into the puddle!",
 		"tools": [T.TORCH],
 		"next": "FINISH",
 	},
@@ -682,6 +682,7 @@ func _use_tool(wp: Vector2, dt: float) -> void:
 ## this short, so touching down again carries on the same puddle.
 const ARC_GRACE := 0.12
 var _arc_grace := 0.0
+var _wobble_tip_shown := false
 
 
 func _weld_step(wp: Vector2, dt: float) -> void:
@@ -692,6 +693,9 @@ func _weld_step(wp: Vector2, dt: float) -> void:
 		_arc_grace -= dt
 		want = tool == T.TORCH and weld.arc_on and _arc_grace > 0.0
 	weld.step(dt, want, wp)
+	if not _wobble_tip_shown and absf(weld.drift.y) > 2.5:
+		_wobble_tip_shown = true
+		toast("WOBBLY HANDS! STEER IT BACK ON THE JOINT", UIKit.YELLOW)
 	if weld.arc_on:
 		var molten := weld.is_molten()
 		Sfx.loop("arc", true, -10.0 if molten else -14.0, 1.0 + clampf(weld.puddle_heat - 1.0, -0.2, 0.3))

@@ -8,7 +8,7 @@ const WIDE := 64.0
 # Travel speed ramp (px/s), tuned so a good player's run lasts about five minutes (a couple
 # of goes in a lunch break): it climbs RAMP_GAIN over RAMP_TIME seconds, gently at first.
 const START_SPEED := 110.0
-const MAX_SPEED := 340.0
+const MAX_SPEED := 310.0   # plateau just past the five-minute mark, for strong players
 const RAMP_TIME := 300.0
 const RAMP_GAIN := 170.0
 const RAMP_CURVE := 1.15
@@ -35,12 +35,12 @@ func center_at(s: float) -> float:
 	return (_path.get_noise_1d(s) * amp * 1.8 + sin(s * 0.0035) * amp * 0.35) * amp_scale
 
 
-## Gap between the plates. Wide stretches need a weave.
 ## Travel speed (before surges and weave slow-downs) after `time` seconds of a run.
 static func base_speed_at(time: float) -> float:
 	return minf(MAX_SPEED, START_SPEED + RAMP_GAIN * pow(maxf(time, 0.0) / RAMP_TIME, RAMP_CURVE))
 
 
+## Gap between the plates. Wide stretches need a weave.
 func gap_at(s: float) -> float:
 	var v := _gap.get_noise_1d(s)
 	# No wide sections right at the start; ease them in.

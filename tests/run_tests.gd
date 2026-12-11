@@ -324,6 +324,17 @@ func test_torch_wander() -> void:
 	for i in 300:
 		s.step(dt, true, Vector2(10.0 + i * dt * 2.0, 0))
 	check(absf(s.torch.y) < 0.001, "wobble 0 stays put")
+	# Weaving +/-4 mm without correcting: the wander never breaks the arc on its own.
+	var wv := WeldSim.new(400.0)
+	wv.wobble = 1.0
+	wv.seed_wobble(3)
+	var breaks := 0
+	for i in 3600:
+		var tt := i * dt
+		wv.step(dt, true, Vector2(10.0 + tt, 4.0 * sin(tt * TAU)))
+		if not wv.arc_on:
+			breaks += 1
+	check(breaks == 0, "the wander alone never puts the arc out (%d frames out)" % breaks)
 
 
 func test_endless_ramp() -> void:
@@ -333,7 +344,7 @@ func test_endless_ramp() -> void:
 	var at5: float = RM.base_speed_at(300.0)
 	# The old ramp hit 218 px/s at one minute, which most players couldn't survive.
 	check(at1 < 150.0, "one minute in is still comfortable (%.0f px/s)" % at1)
-	check(at5 > 250.0 and at5 < 300.0, "five minutes in is at the old one-minute-plus speed (%.0f px/s)" % at5)
+	check(at5 > 250.0 and at5 < 300.0, "five minutes in is near the old 1:45 top speed (%.0f px/s)" % at5)
 	check(RM.base_speed_at(1000.0) == RM.MAX_SPEED, "speed tops out")
 
 

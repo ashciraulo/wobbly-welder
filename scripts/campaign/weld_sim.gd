@@ -106,6 +106,13 @@ func step(dt: float, want_arc: bool, aim: Vector2) -> void:
 		drift = Vector2.ZERO   # a fresh strike starts where you point
 		_drift_v = Vector2.ZERO
 	_follow = p
+	if welding:
+		# The wander alone never carries the torch out of arc range: only the pointer can.
+		var lim := STRIKE_RANGE - 0.5
+		var y := clampf(p.y + drift.y, -maxf(lim, absf(p.y)), maxf(lim, absf(p.y)))
+		if y != p.y + drift.y:
+			drift.y = y - p.y
+			_drift_v.y = 0.0
 	p += drift
 	torch = p
 	var was_on := arc_on
