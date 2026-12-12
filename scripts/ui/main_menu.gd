@@ -44,7 +44,7 @@ func _ready() -> void:
 	var tag := PanelContainer.new()
 	tag.add_theme_stylebox_override("panel", UIKit.pill_box(UIKit.PINK))
 	tag.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	tag.add_child(UIKit.title("PREP IT  ·  CLEAN IT  ·  STACK THOSE DIMES", 22, Color.WHITE))
+	tag.add_child(UIKit.title(Quips.pick(Quips.TAGLINES, _rng), 22, Color.WHITE))
 	col.add_child(tag)
 
 	var gap := Control.new()
@@ -95,53 +95,117 @@ func _show_audio() -> void:
 	add_child(ov)
 
 
-## The job board: pick a campaign job.
+## The job board: pick a campaign job. Jobs are grouped by chapter; each job unlocks once
+## the one before it has at least a star.
 func _show_jobs() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 20
 	add_child(layer)
-	var panel := UIKit.panel(30)
+	var panel := UIKit.panel(26)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 14)
+	box.add_theme_constant_override("separation", 10)
 	panel.add_child(box)
-	box.add_child(UIKit.title("JOB BOARD", 52, UIKit.YELLOW, HORIZONTAL_ALIGNMENT_CENTER))
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 16)
+	box.add_child(head)
+	var title := UIKit.title("JOB BOARD", 50, UIKit.YELLOW)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var back := UIKit.button("BACK", Vector2(160, 62), 24, UIKit.PURPLE)
+	back.pressed.connect(func(): layer.queue_free())
+	head.add_child(back)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(1080, minf(540.0, size.y - 170.0))
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 10)
+	scroll.add_child(list)
+	var chapter := -1
+	var grid: GridContainer
+	var first_open: Control
 	for id in LevelDefs.ORDER:
 		var lv := LevelDefs.get_level(id)
-		var best := GameState.get_best(id)
-		var b := Button.new()
-		b.custom_minimum_size = Vector2(640, 96)
-		b.focus_mode = Control.FOCUS_NONE
-		UIKit.recolor(b, UIKit.TEAL if lv.get("tutorial", false) else UIKit.ORANGE)
-		var row := HBoxContainer.new()
-		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		row.offset_left = 22
-		row.offset_right = -22
-		row.add_theme_constant_override("separation", 16)
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		b.add_child(row)
-		var col := VBoxContainer.new()
-		col.alignment = BoxContainer.ALIGNMENT_CENTER
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		col.add_theme_constant_override("separation", -4)
-		row.add_child(col)
-		col.add_child(UIKit.title("JOB %d  ·  %s" % [lv.number, String(lv.title).to_upper()], 28, Color.WHITE))
-		col.add_child(UIKit.label(lv.get("subtitle", ""), 18, Color(1, 1, 1, 0.85)))
-		var sr := StarRow.new(int(best.stars), 30.0)
-		sr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		sr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(sr)
-		b.pressed.connect(func():
-			GameState.current_level_id = id
-			GameState.goto("res://scenes/campaign_level.tscn"))
-		box.add_child(b)
-	var back := UIKit.button("BACK", Vector2(200, 70), 26, UIKit.PURPLE)
-	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	back.pressed.connect(func(): layer.queue_free())
-	box.add_child(back)
+		if int(lv.chapter) != chapter:
+			chapter = int(lv.chapter)
+			var ch: Dictionary = LevelDefs.CHAPTERS[chapter]
+			var ch_row := HBoxContainer.new()
+			ch_row.add_theme_constant_override("separation", 12)
+			list.add_child(ch_row)
+			var pill := PanelContainer.new()
+			pill.add_theme_stylebox_override("panel", UIKit.pill_box(ch.color))
+			pill.add_child(UIKit.title("CHAPTER %d  ·  %s" % [chapter + 1, ch.name], 22, Color.WHITE))
+			ch_row.add_child(pill)
+			var sub := UIKit.label(ch.sub, 18, UIKit.MUTED)
+			sub.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			ch_row.add_child(sub)
+			grid = GridContainer.new()
+			grid.columns = 2
+			grid.add_theme_constant_override("h_separation", 14)
+			grid.add_theme_constant_override("v_separation", 12)
+			list.add_child(grid)
+		var tile := _job_tile(lv, LevelDefs.CHAPTERS[chapter].color)
+		grid.add_child(tile)
+		if not tile.disabled and int(GameState.get_best(id).stars) == 0 and first_open == null:
+			first_open = tile
 	var ov := UIKit.overlay(panel)
 	ov.theme = UIKit.theme()
 	layer.add_child(ov)
+	# Scroll to the first job still waiting for a star.
+	if first_open:
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if is_instance_valid(scroll) and is_instance_valid(first_open):
+			scroll.scroll_vertical = int(maxf(0.0, first_open.get_global_rect().position.y - scroll.get_global_rect().position.y - 60.0))
+
+
+func _job_tile(lv: Dictionary, color: Color) -> Button:
+	var id: String = lv.id
+	var unlocked := GameState.is_unlocked(id)
+	var best := GameState.get_best(id)
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(526, 92)
+	b.focus_mode = Control.FOCUS_NONE
+	UIKit.recolor(b, UIKit.TEAL if lv.tutorial else color)
+	b.add_theme_stylebox_override("disabled", UIKit.chunky_box(UIKit.NIGHT_2))
+	b.disabled = not unlocked
+	var row := HBoxContainer.new()
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 18
+	row.offset_right = -18
+	row.add_theme_constant_override("separation", 12)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(row)
+	var num := UIKit.title(str(lv.number), 40, Color.WHITE if unlocked else UIKit.MUTED)
+	num.custom_minimum_size = Vector2(50, 0)
+	num.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(num)
+	var col := VBoxContainer.new()
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", -4)
+	row.add_child(col)
+	var name_lbl := UIKit.title(String(lv.title).to_upper(), 24, Color.WHITE if unlocked else UIKit.MUTED)
+	name_lbl.clip_text = true
+	col.add_child(name_lbl)
+	var sub := UIKit.label(lv.subtitle if unlocked else "Locked: earn a star on job %d" % (lv.number - 1), 17, Color(1, 1, 1, 0.85) if unlocked else UIKit.MUTED)
+	sub.clip_text = true
+	col.add_child(sub)
+	if unlocked:
+		var sr := StarRow.new(int(best.stars), 26.0)
+		sr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(sr)
+	else:
+		var lock := IconBadge.new("lock", 56.0)
+		lock.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(lock)
+	b.pressed.connect(func():
+		GameState.current_level_id = id
+		GameState.goto("res://scenes/campaign_level.tscn"))
+	return b
 
 
 func _card(title: String, sub: String, icon: String, color: Color, stars: int, extra: String) -> Button:

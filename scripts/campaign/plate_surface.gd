@@ -20,6 +20,9 @@ var flip: bool                # true when the joint edge is at the bottom of the
 var bevel_height: float
 var bevel_target: float
 var clean_zone: float
+var wire_mul := 1.0           # paint and heavy rust are slower to wheel off
+var _mat: Dictionary
+var _coat: Dictionary
 
 var dirt := PackedFloat32Array()
 var oil := PackedFloat32Array()
@@ -48,6 +51,9 @@ func _init(p_length: float, p_width: float, p_flip: bool, level: Dictionary, see
 	bevel_height = LevelDefs.bevel_height(level)
 	bevel_target = LevelDefs.bevel_target_width(level)
 	clean_zone = level.clean_zone
+	_mat = Materials.get_mat(level.get("material", "mild"))
+	_coat = Materials.coating(level.get("coating", "mill_scale"))
+	wire_mul = float(_coat.wire)
 	var n := cols * rows
 	dirt.resize(n)
 	dirt.fill(1.0)
@@ -92,10 +98,10 @@ func _bake_colors() -> void:
 			var brush := lerpf(_n_brush.get_pixel(bw0, cy).r, _n_brush.get_pixel(bw1, cy).r, bx - int(bx))
 			var s := _n_scale.get_pixel(cx, cy).r
 			var rust := smoothstep(0.55, 0.75, _n_rust.get_pixel(cx, cy).r)
-			var scale_col := Color(0.20, 0.22, 0.26).lerp(Color(0.33, 0.35, 0.40), s)
+			var scale_col: Color = (_coat.a as Color).lerp(_coat.b, s)
 			var i := cy * cols + cx
-			_clean_col[i] = Color(0.66, 0.68, 0.71).lerp(Color(0.80, 0.82, 0.85), brush)
-			_dirty_col[i] = scale_col.lerp(Color(0.50, 0.27, 0.12), rust * 0.85)
+			_clean_col[i] = (_mat.clean_a as Color).lerp(_mat.clean_b, brush)
+			_dirty_col[i] = scale_col.lerp(_coat.accent, rust * float(_coat.accent_amt))
 
 
 func add_oil_spot(center: Vector2, radius: float) -> void:
@@ -139,7 +145,7 @@ func grind(p: Vector2, radius: float, dt: float) -> float:
 
 
 func wire_wheel(p: Vector2, radius: float, dt: float) -> float:
-	return _brush(p, radius, WIRE_RATE * dt, false)
+	return _brush(p, radius, WIRE_RATE * wire_mul * dt, false)
 
 
 func spray(p: Vector2, radius: float, now: float) -> void:

@@ -83,19 +83,22 @@ The player works through three stages. They can move on whenever they like; anyt
 - Imperfections deduct points and are listed on the results screen ("Bevel 4° too steep on left plate", "12 mm of undercut", etc.).
 - Stars: ★ 50%, ★★ 75%, ★★★ 90% of max. Best score and stars saved per level.
 
-**Level progression ideas**
+**Job variety (built).** 23 jobs in 4 chapters (`scripts/campaign/levels.gd`). Each job card only lists what differs from the defaults, and jobs unlock in order once the previous one has a star. The knobs that make jobs feel different:
 
-| # | Job | New idea it teaches |
-| --- | --- | --- |
-| 1 | Single-V butt, 6 mm mild steel, 30° bevel (tutorial: guides and readouts) | All three stages, no weave needed |
-| 2 | Single-V butt, 8 mm mild steel, 35° bevel, 1.5 mm land (no guides) | Judge by eye; a slight weave helps |
-| 3 | Square butt, 3 mm stainless | Thin metal: heat control, heat tint, burn-through |
-| 4 | Single-V butt, 10 mm mild steel, wide gap | Weaving |
-| 5 | T-joint fillet | Torch angle, leg length |
-| 6 | Aluminium lap joint | Cleaning matters more (oxide), faster puddle |
-| 7+ | Multi-pass (root, fill, cap), pipe, positional (vertical/overhead) | Advanced |
+- **Joint:** single-V butt (full prep stage), square butt (thin sheet, no grinding, burns through sooner), lap fillet (the top plate's edge melts first, so aim toward the bottom plate or you melt the edge away), T fillet (more metal soaks up heat; hug the wall and you undercut it). Fillets have no prep stage and a fillet leg instead of a bevel.
+- **Material** (`materials.gd`): mild steel; stainless (holds heat, heat tint costs double); aluminium (needs lots of heat, then the whole plate soaks it up so you must speed up as you go; white oxide to wheel off); titanium (see Gas below).
+- **Root gap:** even, wide, taper, pinch or wavy ("Steve's work"). A wider gap needs more filler, burns through sooner, and the arc has little to bite on in the middle, so you weave to the edges.
+- **Coating:** mill scale, heavy rust, fluoro pink paint (slow to wheel off), grime, oxide. Titanium's oil spots are "finger grease".
+- **Tacks:** already in the joint; melt them in and don't pile filler on them.
+- **Draught:** gusts through the roller door push the shielding gas off the puddle (wind streaks warn you). Weld through a gust and you get pinholes; let go of the arc and wait it out. Post-flow gas (arc off, torch held down) is pushed less.
+- **Gas cover and titanium:** the gas cloud follows the cup and keeps flowing for 3 s where the arc stops. Hot titanium outside the gas oxidises: silver, straw, blue, purple, grey. Some titanium jobs have a trailing shield. Jobs where gas matters score a separate Gas section.
 
-Later systems: fit-up and tacking, amperage pedal (second axis for heat), tungsten contamination (dip the tungsten = regrind it), upgrades (better grinder discs, bigger cup).
+Scores are always out of 10,000: prep 3000 / clean 2000 / weld 5000, with no-prep jobs moving prep points to clean and weld, and gas jobs taking 2000 to 2500 for Gas. `tests/tune_levels.gd` sweeps a scripted welder (`tests/bot.gd`) over every job to confirm each can be 3-starred; `run_tests.gd` keeps the winning settings as a regression check.
+
+**Tone.** Playful shop banter throughout (`scripts/ui/quips.gd`): a foreman's sticky note on work orders (Steve the apprentice and his grinder habit, Gazza the foreman, Big Kev), funny results headlines per star count, toasts for cold dabs, burn-through, gusts and titanium going blue, menu taglines.
+
+Still to come: multi-pass, pipe, positional welds, amperage pedal, tungsten contamination, upgrades (better discs, bigger cup).
+
 
 ### 4.2 Endless weld
 

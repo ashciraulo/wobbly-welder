@@ -33,6 +33,8 @@ var show_clean_guides := false:
 		show_clean_guides = v
 		_redraw_weld = true
 var dab_anim := 0.0
+var draft_level := 0.0            # 0..1, how hard the wind is blowing (drawn as streaks)
+var draft_dir := Vector2.DOWN
 
 var _particles: Array[Dictionary] = []
 var _wet_stamps: Array[Dictionary] = []   # {pos, t}
@@ -46,6 +48,7 @@ var _redraw_weld := true
 var _last_vis := Rect2()
 var _last_dimes := -1
 var _was_arc := false
+var _cool_redraw := 0.0
 
 
 func _ready() -> void:
@@ -64,8 +67,10 @@ func setup(p_level: Dictionary, p_plates: Array, p_weld: WeldSim) -> void:
 	queue_redraw()
 
 
+## Half the narrowest root gap: where the plate edges sit. Wider stretches of an uneven gap
+## are drawn as missing plate edge.
 func half_gap() -> float:
-	return level.gap * 0.5
+	return LevelDefs.min_gap(level) * 0.5
 
 
 ## Plate-space position (x along, d from the joint edge) for workpiece position p.
@@ -103,6 +108,10 @@ func _process(delta: float) -> void:
 	if weld:
 		var arc := weld.arc_on
 		if arc or _was_arc or weld.dimes.size() != _last_dimes:
+			_redraw_weld = true
+		# Titanium keeps colouring up while it cools after the arc stops.
+		_cool_redraw = 5.0 if arc else _cool_redraw - delta
+		if weld.react > 0.0 and _cool_redraw > 0.0:
 			_redraw_weld = true
 		_was_arc = arc
 		_last_dimes = weld.dimes.size()
@@ -159,9 +168,42 @@ func _draw() -> void:
 	_ci.draw_rect(Rect2(0, -hg, L, hg * 2), Color(0.03, 0.02, 0.06))
 	_ci.draw_texture_rect(plates[0].texture, top_rect, false)
 	_ci.draw_texture_rect(plates[1].texture, bot_rect, false)
+	if level.joint == "tee":
+		# The upright plate of the T, seen from above at a slant: its face in shade, its top
+		# edge catching the light, and a shadow down onto the base plate.
+		_ci.draw_rect(top_rect, Color(0.08, 0.04, 0.2, 0.32))
+		var cap := float(level.thickness) * 0.6
+		_ci.draw_rect(Rect2(0, -hg - W - cap, L, cap), Color(0.86, 0.87, 0.9))
+		_ci.draw_rect(Rect2(0, -hg - W - cap, L, cap), INK, false, 0.45)
+	if LevelDefs.is_fillet(level):
+		for k in 6:
+			_ci.draw_rect(Rect2(0, hg + k * 0.4, L, 0.4), Color(0.05, 0.02, 0.15, 0.4 - k * 0.065))
+		_ci.draw_line(Vector2(0, -hg - 0.25), Vector2(L, -hg - 0.25), Color(1, 1, 1, 0.55), 0.35)
 	_ci.draw_rect(top_rect, INK, false, 0.45)
 	_ci.draw_rect(bot_rect, INK, false, 0.45)
+	if level.gap_profile != "even":
+		_draw_uneven_gap()
 	_draw_clamps()
+
+
+## The extra width of an uneven root gap: the plate edges aren't straight.
+func _draw_uneven_gap() -> void:
+	var L: float = level.plate_length
+	var top := PackedVector2Array()
+	var bot := PackedVector2Array()
+	var x := 0.0
+	while x <= L + 0.01:
+		var h := LevelDefs.gap_at(level, x) * 0.5
+		top.append(Vector2(x, -h))
+		bot.append(Vector2(x, h))
+		x += 1.0
+	var poly := top.duplicate()
+	for i in range(bot.size() - 1, -1, -1):
+		poly.append(bot[i])
+	_ci.draw_colored_polygon(poly, Color(0.03, 0.02, 0.06))
+	# Rough, freshly cut edges.
+	_ci.draw_polyline(top, Color(0.85, 0.86, 0.9), 0.3)
+	_ci.draw_polyline(bot, Color(0.85, 0.86, 0.9), 0.3)
 
 
 func _draw_weld_layer(_layer: Painter) -> void:
@@ -182,6 +224,10 @@ func _draw_fx_layer(_layer: Painter) -> void:
 		return
 	var L: float = level.plate_length
 	_draw_wet()
+	if draft_level > 0.02:
+		_draw_draft()
+	if weld and weld.gas_tracked and weld.gas_active():
+		_draw_gas()
 	if weld and weld.arc_on:
 		# Auto-darkening helmet: everything dims except the arc.
 		_fx_layer.draw_rect(Rect2(-500, -500, L + 1000, 1000), Color(0.06, 0.02, 0.16, 0.62))
@@ -405,6 +451,9 @@ func _draw_weld() -> void:
 	track_col.resize(n)
 	var dull := Color(0.46, 0.46, 0.48)
 	var shiny := Color(0.66, 0.66, 0.68)
+	var reactive := weld.react > 0.0
+	# Aluminium doesn't colour up when hot; stainless colours up a lot.
+	var tint_k: float = {"aluminium": 0.25, "stainless": 1.25}.get(level.material, 1.0)
 	var any_heat := false
 	var any_track := false
 	for i in n:
@@ -416,6 +465,10 @@ func _draw_weld() -> void:
 		if h >= 0.45:
 			any_heat = true
 			hot[i] = _heat_color(h)
+			hot[i].a = minf(1.0, hot[i].a * tint_k)
+			if reactive:
+				hot[i] = Materials.oxide_color(weld.oxid[i])
+				hot[i].a = 0.75
 			var e := _heat_color(h * 0.6)
 			e.a = 0.0
 			fade[i] = e
@@ -432,11 +485,21 @@ func _draw_weld() -> void:
 			left[i] = 0.0
 			right[i] = 0.0
 		track_col[i] = dull.lerp(shiny, clampf(weld.fill[i], 0.0, 1.5))
+		if reactive and weld.oxid[i] > 0.03:
+			track_col[i] = track_col[i].lerp(Materials.oxide_color(weld.oxid[i]), 0.8)
 	if any_heat:
 		DrawUtil.strip(_ci, xs, zero, up, hot, fade)
 		DrawUtil.strip(_ci, xs, zero, down, hot, fade)
 	if any_track:
 		DrawUtil.strip(_ci, xs, left, right, track_col, track_col)
+	# Tack welds that haven't been melted in yet.
+	for tx in LevelDefs.tack_positions(level):
+		var ti := clampi(int(round(tx / s)), 0, n - 1)
+		if weld.max_heat[ti] < WeldSim.MELT:
+			var tp := Vector2(tx, 0)
+			_ci.draw_circle(tp, 2.6, INK)
+			_ci.draw_circle(tp, 2.2, Color(0.55, 0.55, 0.58))
+			_ci.draw_circle(tp + Vector2(-0.5, -0.6), 1.0, Color(0.8, 0.8, 0.82))
 	# Stack of dimes: each dab leaves a ripple; newer ones overlap older ones.
 	for d in weld.dimes:
 		var p: Vector2 = d.pos
@@ -444,7 +507,11 @@ func _draw_weld() -> void:
 		var h: float = d.heat
 		var base := Color(0.80, 0.81, 0.83)
 		var rim := Color(0.80, 0.62, 0.36)
-		if h > WeldSim.OVERHEAT:
+		if reactive:
+			var ox := weld.oxid[clampi(int(round(p.x / s)), 0, n - 1)]
+			base = Materials.oxide_color(ox)
+			rim = base.darkened(0.25)
+		elif h > weld.overheat:
 			base = Color(0.56, 0.56, 0.58)
 			rim = Color(0.35, 0.35, 0.40)
 		elif h < 0.7:
@@ -455,6 +522,13 @@ func _draw_weld() -> void:
 		_ci.draw_circle(p + Vector2(0.3, 0), r * 0.62, base)
 		_ci.draw_arc(p, r * 0.94, PI * 0.5, PI * 1.5, 24, base.darkened(0.5), 0.25)
 		_ci.draw_arc(p + Vector2(-r * 0.1, -r * 0.2), r * 0.5, PI * 1.05, PI * 1.6, 10, Color(1, 1, 1, 0.55), 0.35)
+	# Porosity: pinholes where the gas blew off the puddle.
+	if weld.gas_tracked:
+		for i in range(0, n, 2):
+			if weld.pores[i] > 0.06:
+				var pp := Vector2(i * s, 0.6 * sin(i * 1.7))
+				_ci.draw_circle(pp, 0.45, Color(0.1, 0.08, 0.1, 0.9))
+				_ci.draw_circle(pp + Vector2(0.12, 0.12), 0.2, Color(1, 1, 1, 0.3))
 	# Burn-through holes.
 	for i in weld.n:
 		if weld.burned[i]:
@@ -474,6 +548,36 @@ func _draw_puddle() -> void:
 		_ci.draw_circle(p + Vector2(-r * 0.2, -r * 0.2), r * 0.4, Color(1, 1, 0.92))
 	_ci.draw_circle(p, 0.9 * flicker, Color(0.85, 0.92, 1.0))
 	_ci.draw_circle(p, 0.5, Color.WHITE)
+
+
+## Wind streaks blowing across the bench while a gust is on.
+func _draw_draft() -> void:
+	var vis := _visible_rect()
+	var d := draft_dir.normalized()
+	var a := clampf(draft_level, 0.0, 1.0)
+	for k in 26:
+		var u := fmod(k * 0.379 + _time * (0.55 + (k % 4) * 0.12) * (0.5 + a), 1.0)
+		var across := fmod(k * 0.6180339 * 997.0, 1.0)
+		var start := vis.position + Vector2(across * vis.size.x * 1.2 - vis.size.x * 0.1, -vis.size.y * 0.15)
+		var p := start + d * u * vis.size.y * 1.3
+		var streak := 10.0 + (k % 3) * 6.0
+		_ci.draw_line(p, p + d * streak, Color(0.85, 0.95, 1.0, 0.35 * a), 0.5 + (k % 2) * 0.3)
+
+
+## Shielding gas: a soft blue cloud around the cup (pushed about by the wind), plus the
+## trailing shield's copper box behind the torch on titanium jobs.
+func _draw_gas() -> void:
+	var c := weld.gas_pos + weld.draft * (1.0 if weld.arc_on else 0.5)
+	var r := WeldSim.GAS_RADIUS * (1.0 if weld.arc_on else 0.85)
+	var a := 0.16 if weld.arc_on else 0.1
+	_ci.draw_circle(c, r, Color(0.55, 0.8, 1.0, a))
+	_ci.draw_arc(c, r, 0, TAU, 32, Color(0.7, 0.9, 1.0, a * 2.2), 0.25)
+	if weld.trail > 0.0 and weld.arc_on:
+		var box := Rect2(c.x - weld.trail, c.y - r * 0.8, weld.trail, r * 1.6)
+		_ci.draw_rect(box, Color(0.55, 0.8, 1.0, a * 0.8))
+		_ci.draw_rect(box, Color(0.85, 0.5, 0.25, 0.7), false, 0.4)
+	if weld.puddle_exposed():
+		_ci.draw_arc(weld.torch, 2.0 + 0.5 * sin(_time * 20.0), 0, TAU, 16, Color(1, 0.3, 0.3, 0.8), 0.35)
 
 
 func _draw_particles() -> void:
@@ -540,6 +644,6 @@ func _draw_tool() -> void:
 			_ci.draw_line(cup, p, Color(0.6, 0.6, 0.65), 0.35)
 			# Filler rod comes in from the front.
 			var tip := p + Vector2(4.5, -3.5).lerp(Vector2(1.6, -0.8), dab_anim)
-			_ci.draw_line(tip + Vector2(16, -22), tip, Color(0.82, 0.58, 0.35), 0.55)
+			_ci.draw_line(tip + Vector2(16, -22), tip, Materials.get_mat(level.material).rod, 0.55)
 			if not (weld and weld.arc_on):
 				_ci.draw_arc(p, 1.2, 0, TAU, 16, Color(1, 1, 1, 0.8), 0.15)
