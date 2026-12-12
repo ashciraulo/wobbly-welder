@@ -61,6 +61,29 @@ var _follow := Vector2.ZERO     # the smoothed pointer the torch follows before 
 var _lurch_in := 4.0
 var _rng := RandomNumberGenerator.new()
 
+# --- Job and material settings (see configure) ---
+var heat_mul := 1.0             # material + plate thickness + joint
+var cool_mul := 1.0
+var overheat := OVERHEAT
+var burn := BURN
+var soak := 0.0                 # aluminium: background heat gained per second of arc
+var base_heat := 0.0            # aluminium: how warm the whole plate has got
+var bias := Vector2.ONE         # how readily the puddle spreads to the top / bottom side
+var gap := PackedFloat32Array() # root gap per sample, mm
+
+# --- Shielding gas ---
+const GAS_RADIUS := 4.2         # mm of cover around the cup
+const POSTFLOW := 3.0           # s the gas keeps flowing where the arc stopped
+const OXIDISE_RATE := 0.38      # titanium oxidation per second per unit of heat above `react`
+var react := -1.0               # titanium: hotter than this and it oxidises unless covered
+var trail := 0.0                # mm of trailing shield behind the cup
+var draft := Vector2.ZERO       # mm the wind is pushing the gas right now (set by the level)
+var gas_tracked := false        # porosity/oxidation matter on this job
+var oxid := PackedFloat32Array()   # titanium oxide per sample (0 = silver)
+var pores := PackedFloat32Array()  # seconds the puddle spent unshielded per sample
+var gas_pos := Vector2.ZERO
+var _gas_left := 0.0
+
 
 func _init(p_length: float) -> void:
 	length = p_length
@@ -77,6 +100,39 @@ func _init(p_length: float) -> void:
 	right_cov.fill(-INF)
 	burned.resize(n)
 	burned.fill(0)
+	gap.resize(n)
+	gap.fill(1.5)
+	oxid.resize(n)
+	oxid.fill(0.0)
+	pores.resize(n)
+	pores.fill(0.0)
+
+
+## Set the sim up for a job: material, plate, joint, root gap and gas.
+func configure(level: Dictionary) -> void:
+	var mat := Materials.get_mat(level.material)
+	heat_mul = LevelDefs.heat_factor(level)
+	cool_mul = float(mat.cool)
+	overheat = float(mat.overheat)
+	burn = float(mat.burn) * LevelDefs.burn_factor(level)
+	soak = float(mat.soak)
+	react = float(mat.react)
+	trail = float(level.trailing_shield)
+	bias = LevelDefs.side_bias(level)
+	gas_tracked = LevelDefs.gas_matters(level)
+	for i in n:
+		gap[i] = LevelDefs.gap_at(level, i * SAMPLE)
+	# Tack welds: a little filler already in the joint, which still needs melting in.
+	for tx in LevelDefs.tack_positions(level):
+		for i in n:
+			var dx := i * SAMPLE - tx
+			if absf(dx) < 2.5:
+				fill[i] += 0.55 * (1.0 - absf(dx) / 2.5)
+
+
+## Burn-through threshold at sample i: a wide gap drops through sooner.
+func burn_at(i: int) -> float:
+	return burn - maxf(0.0, gap[i] - 2.0) * 0.12
 
 
 func seed_wobble(seed: int) -> void:
@@ -120,15 +176,25 @@ func step(dt: float, want_arc: bool, aim: Vector2) -> void:
 	if arc_on:
 		arc_time += dt
 		# Heat goes in less efficiently when the torch is off the joint.
-		var eff := clampf(1.0 - maxf(0.0, absf(p.y) - 2.0) / 7.0, 0.2, 1.0)
+		var eff := clampf(1.0 - maxf(0.0, absf(p.y) - 2.0) / 7.0, 0.2, 1.0) * heat_mul
+		# In a wide gap the arc has nothing to bite on in the middle: weave to the edges.
+		var g := gap_at(p.x)
+		if g > 2.2 and absf(p.y) < g * 0.5 - 0.6:
+			eff *= 0.6
 		var i0 := maxi(0, int((p.x - HEAT_SIGMA * 4.0) / SAMPLE))
 		var i1 := mini(n - 1, int((p.x + HEAT_SIGMA * 4.0) / SAMPLE) + 1)
 		for i in range(i0, i1 + 1):
 			var dx := i * SAMPLE - p.x
 			heat[i] += HEAT_IN * eff * exp(-dx * dx / (2.0 * HEAT_SIGMA * HEAT_SIGMA)) * dt
-	var k := exp(-COOL * dt)
-	for i in n:
-		heat[i] *= k
+	var k := exp(-COOL * cool_mul * dt)
+	if soak > 0.0:
+		base_heat = minf(base_heat + soak * dt, 0.6) if arc_on else maxf(0.0, base_heat - 0.02 * dt)
+		var b := base_heat * (1.0 - k)
+		for i in n:
+			heat[i] = heat[i] * k + b
+	else:
+		for i in n:
+			heat[i] *= k
 	local_heat = heat_at(p.x) if arc_on else 0.0
 	if arc_on and was_on:
 		puddle_heat = lerpf(puddle_heat, local_heat, 1.0 - exp(-dt / POOL_TIME))
@@ -145,12 +211,60 @@ func step(dt: float, want_arc: bool, aim: Vector2) -> void:
 		for i in range(i0, i1 + 1):
 			var dx := i * SAMPLE - p.x
 			var half := sqrt(maxf(0.0, r * r - dx * dx))
-			left_cov[i] = minf(left_cov[i], p.y - half)
-			right_cov[i] = maxf(right_cov[i], p.y + half)
+			left_cov[i] = minf(left_cov[i], p.y - half * bias.x)
+			right_cov[i] = maxf(right_cov[i], p.y + half * bias.y)
 	for i in range(maxi(0, int((p.x - 6.0) / SAMPLE)), mini(n, int((p.x + 6.0) / SAMPLE) + 1)):
 		max_heat[i] = maxf(max_heat[i], heat[i])
-		if heat[i] > BURN and absf(p.y) < 3.0:
+		if heat[i] > burn_at(i) and absf(p.y) < 3.0:
 			burned[i] = 1
+	if gas_tracked:
+		_gas_step(dt)
+
+
+## Shielding gas: follows the cup while the arc is on, then keeps flowing where it stopped
+## for POSTFLOW seconds. The draught pushes it off the weld. An unshielded puddle gets
+## porosity; unshielded hot titanium oxidises.
+func _gas_step(dt: float) -> void:
+	if arc_on:
+		gas_pos = torch
+		_gas_left = POSTFLOW
+	else:
+		_gas_left -= dt
+	if arc_on and puddle_radius > 0.0 and not is_covered(torch):
+		var i := clampi(int(round(torch.x / SAMPLE)), 0, n - 1)
+		pores[i] += dt
+	if react > 0.0:
+		for i in n:
+			var h := heat[i]
+			if h > react and not is_covered(Vector2(i * SAMPLE, 0.0)):
+				oxid[i] += (h - react) * OXIDISE_RATE * dt
+
+
+func gas_active() -> bool:
+	return arc_on or _gas_left > 0.0
+
+
+## Is the shielding gas covering point p right now?
+func is_covered(p: Vector2) -> bool:
+	if not gas_active():
+		return false
+	# With the arc off you hold the cup down close over the crater, so a gust shifts the
+	# post-flow gas less.
+	var c := gas_pos + draft * (1.0 if arc_on else 0.5)
+	var r := GAS_RADIUS * (1.0 if arc_on else 0.85)
+	if p.distance_squared_to(c) <= r * r:
+		return true
+	return trail > 0.0 and arc_on and p.x <= c.x and p.x >= c.x - trail and absf(p.y - c.y) <= r * 0.8
+
+
+func gap_at(x: float) -> float:
+	var i := clampi(int(round(x / SAMPLE)), 0, n - 1)
+	return gap[i]
+
+
+## Is the torch's own puddle out in the wind right now?
+func puddle_exposed() -> bool:
+	return gas_tracked and arc_on and not is_covered(torch)
 
 
 ## Advance the torch's wander: a smooth random walk in velocity (Ornstein-Uhlenbeck), so it

@@ -67,6 +67,10 @@ var _toast_time := 0.0
 var _hint_time := 0.0
 var _spark_accum := 0.0
 var _rng := RandomNumberGenerator.new()
+var draft: Draft
+var _quips := {}                 # quip id -> time it can next be shown
+var _burned_seen := 0
+var _job_time := 0.0
 
 
 func _ready() -> void:
@@ -86,6 +90,8 @@ func _ready() -> void:
 	# Wobbly hands: gentler on the tutorial job, a job card can override with "wobble".
 	weld.wobble = float(level.get("wobble", 0.6 if _tutorial() else 1.0))
 	weld.seed_wobble(int(level.seed) + 7)
+	weld.configure(level)
+	draft = Draft.new(float(level.draft), int(level.seed) + 7)
 	view = WorkpieceView.new()
 	add_child(view)
 	view.setup(level, plates, weld)
@@ -297,7 +303,30 @@ func _show_brief() -> void:
 		head.add_child(spacer)
 		head.add_child(UIKit.label("BEST %d" % best.score, 20, UIKit.YELLOW))
 		head.add_child(StarRow.new(best.stars, 26.0))
-	box.add_child(UIKit.title(level.title, 52, UIKit.YELLOW))
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 18)
+	box.add_child(title_row)
+	var title_col := VBoxContainer.new()
+	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_col.add_theme_constant_override("separation", 6)
+	title_row.add_child(title_col)
+	title_col.add_child(UIKit.title(level.title, 52, UIKit.YELLOW))
+	var chips := HBoxContainer.new()
+	chips.add_theme_constant_override("separation", 8)
+	title_col.add_child(chips)
+	var chip_texts := []
+	if not LevelDefs.material_name(level).to_upper() in level.tags:
+		chip_texts.append(LevelDefs.material_name(level).to_upper())
+	if not ("LAP JOINT" in level.tags or "T-JOINT" in level.tags):
+		chip_texts.append(LevelDefs.joint_name(level).to_upper())
+	for tag_text in chip_texts + Array(level.tags):
+		var chip := PanelContainer.new()
+		var is_new: bool = tag_text in level.tags
+		chip.add_theme_stylebox_override("panel", UIKit.pill_box(UIKit.PINK if is_new else UIKit.NIGHT_2))
+		chip.add_child(UIKit.title(("NEW: " if is_new and tag_text != "FINAL BOSS" else "") + tag_text, 15, Color.WHITE))
+		chips.add_child(chip)
+	if not level.note.is_empty():
+		title_row.add_child(StickyNote.new(level.note[0], level.note[1]))
 	var blurb := UIKit.label(level.blurb, 20, UIKit.MUTED)
 	blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	blurb.custom_minimum_size = Vector2(780, 0)
@@ -314,13 +343,26 @@ func _show_brief() -> void:
 	specs.add_theme_constant_override("h_separation", 10)
 	specs.add_theme_constant_override("v_separation", 8)
 	row.add_child(specs)
-	var spec_rows := [
-		["BEVEL", "%d° ± %d°" % [int(level.bevel_angle), int(level.angle_tolerance)], UIKit.TEAL],
-		["ROOT FACE", "%.1f mm" % level.land, UIKit.BLUE],
-		["ROOT GAP", "%.1f mm" % level.gap, UIKit.PURPLE],
-		["CLEAN", "%d mm each side" % int(level.clean_zone), UIKit.PINK],
-		["MAX SCORE", "%d" % LevelDefs.max_total(level), UIKit.ORANGE],
-	]
+	var gap_text := "%.1f mm" % level.gap
+	if level.gap_profile != "even":
+		gap_text = "%.1f to %.1f mm" % [LevelDefs.min_gap(level), LevelDefs.max_gap(level)]
+	var spec_rows := []
+	if LevelDefs.has_prep(level):
+		spec_rows.append(["BEVEL", "%d° ± %d°" % [int(level.bevel_angle), int(level.angle_tolerance)], UIKit.TEAL])
+		spec_rows.append(["ROOT FACE", "%.1f mm" % level.land, UIKit.BLUE])
+	elif LevelDefs.is_fillet(level):
+		spec_rows.append(["FILLET LEG", "%.1f mm" % LevelDefs.fillet_leg(level), UIKit.TEAL])
+	else:
+		spec_rows.append(["PREP", "None! Square edges", UIKit.TEAL])
+	if not LevelDefs.is_fillet(level):
+		spec_rows.append(["ROOT GAP", gap_text, UIKit.PURPLE])
+	spec_rows.append(["CLEAN", "%d mm each side" % int(level.clean_zone), UIKit.PINK])
+	if float(level.draft) > 0.0:
+		spec_rows.append(["WIND", "Gusty. Very gusty", UIKit.BLUE])
+	if float(level.trailing_shield) > 0.0:
+		spec_rows.append(["GAS", "Trailing shield", UIKit.BLUE])
+	if spec_rows.size() < 5:
+		spec_rows.append(["MAX SCORE", "%d" % LevelDefs.max_total(level), UIKit.ORANGE])
 	for r in spec_rows:
 		var chip := PanelContainer.new()
 		chip.add_theme_stylebox_override("panel", UIKit.pill_box(r[2]))
@@ -332,7 +374,7 @@ func _show_brief() -> void:
 	controls.custom_minimum_size = Vector2(780, 0)
 	box.add_child(controls)
 	var start := UIKit.button("START JOB", Vector2(0, 84), 36, UIKit.LIME)
-	start.pressed.connect(func(): _enter_stage(Stage.PREP))
+	start.pressed.connect(func(): _enter_stage(Stage.PREP if LevelDefs.has_prep(level) else Stage.CLEAN))
 	box.add_child(start)
 	_set_overlay(UIKit.overlay(panel))
 
@@ -347,12 +389,16 @@ func _enter_stage(s: Stage) -> void:
 	_tracker.current = info.index
 	var hint: String = info.hint
 	if s == Stage.CLEAN and not _tutorial():
-		hint = "Wire wheel the scale off %d mm each side of the joint. Spray acetone on oil, then wipe it off with the rag." % int(level.clean_zone)
+		var what: String = {"rust": "rust", "paint": "pink paint", "oxide": "white oxide", "grime": "grime", "ti_oxide": "oxide"}.get(level.coating, "scale")
+		var grease := "finger grease" if level.material == "titanium" else "oil"
+		hint = "Wire wheel the %s off %d mm each side of the joint. Spray acetone on the %s, then wipe it off with the rag." % [what, int(level.clean_zone), grease]
+	elif s == Stage.WELD:
+		hint = _weld_hint(hint)
 	_hint_label.text = hint % int(level.bevel_angle) if "%d" in hint else hint
 	_hint.modulate.a = 1.0
 	_hint_time = 8.0
 	_next_btn.text = info.next
-	if s == Stage.CLEAN:
+	if s == Stage.CLEAN and LevelDefs.has_prep(level):
 		_apply_bevels()
 	view.visible = s != Stage.PREP
 	bevel_view.visible = s == Stage.PREP
@@ -391,7 +437,24 @@ func _enter_stage(s: Stage) -> void:
 		i += 1
 	_select_tool(info.tools[0])
 	Sfx.play("star", -14.0, 0.8)
+	if s == Stage.CLEAN and not LevelDefs.has_prep(level):
+		toast("NO GRINDING TODAY!" if level.joint == "butt_sq" else "NO BEVEL ON A FILLET!", UIKit.LIME)
 
+
+func _weld_hint(default: String) -> String:
+	if level.material == "titanium":
+		return "Keep the gas over the hot metal: travel steady, and stop in place so the post-flow covers the crater."
+	if float(level.draft) > 0.0:
+		return "Watch for the wind! When a gust picks up, let go of the arc and wait for it to pass."
+	if level.material == "aluminium":
+		return "Aluminium soaks up heat: start slow, then speed up as the plate warms."
+	if level.joint == "lap":
+		return "Aim a touch toward the bottom plate: the top edge melts first."
+	if level.joint == "tee":
+		return "Wet out onto the wall AND the base. Don't hug the wall."
+	if LevelDefs.max_gap(level) > 2.2:
+		return "Wide gap: weave from edge to edge and dab more filler."
+	return default
 
 func _tutorial() -> bool:
 	return bool(level.get("tutorial", false))
@@ -441,7 +504,9 @@ func _show_results(res: Dictionary, improved: bool) -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	panel.add_child(box)
-	box.add_child(UIKit.title("JOB COMPLETE!", 54, UIKit.YELLOW, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(UIKit.title(Quips.headline(int(res.stars), _rng), 54, UIKit.YELLOW, HORIZONTAL_ALIGNMENT_CENTER))
+	var verdict := UIKit.label(Quips.verdict(int(res.stars), _rng), 20, UIKit.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	box.add_child(verdict)
 	var stars := StarRow.new(0, 84.0)
 	stars.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	box.add_child(stars)
@@ -461,7 +526,7 @@ func _show_results(res: Dictionary, improved: bool) -> void:
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list.add_theme_constant_override("separation", 6)
 	scroll.add_child(list)
-	var colors := {"Prep": UIKit.TEAL, "Clean": UIKit.BLUE, "Weld": UIKit.ORANGE}
+	var colors := {"Prep": UIKit.TEAL, "Clean": UIKit.BLUE, "Weld": UIKit.ORANGE, "Gas": UIKit.PURPLE}
 	for s in res.sections:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 14)
@@ -475,7 +540,7 @@ func _show_results(res: Dictionary, improved: bool) -> void:
 		row.add_child(bar)
 		row.add_child(UIKit.title("%d / %d" % [s.score, s.max], 22, UIKit.CREAM))
 		if s.notes.is_empty():
-			list.add_child(UIKit.label("      Spot on!", 17, UIKit.LIME))
+			list.add_child(UIKit.label("      " + Quips.spot_on(_rng), 17, UIKit.LIME))
 		for n in s.notes:
 			var nl := UIKit.label("      • " + n, 17, UIKit.MUTED)
 			nl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -493,6 +558,13 @@ func _show_results(res: Dictionary, improved: bool) -> void:
 	var menu := UIKit.button("MENU", Vector2(190, 76), 28, UIKit.PURPLE)
 	menu.pressed.connect(func(): GameState.goto("res://scenes/main_menu.tscn"))
 	buttons.add_child(menu)
+	var next_id := GameState.next_level_id(level.id)
+	if next_id != "" and GameState.is_unlocked(next_id):
+		var next := UIKit.button("NEXT JOB", Vector2(220, 76), 28, UIKit.LIME)
+		next.pressed.connect(func():
+			GameState.current_level_id = next_id
+			get_tree().reload_current_scene())
+		buttons.add_child(next)
 	_set_overlay(UIKit.overlay(panel))
 	# Count the score up, then pop the stars in one by one.
 	var tw := score_lbl.create_tween()
@@ -531,6 +603,7 @@ func _show_pause() -> void:
 	box.add_theme_constant_override("separation", 16)
 	panel.add_child(box)
 	box.add_child(UIKit.title("PAUSED", 56, UIKit.YELLOW, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(UIKit.label(Quips.pick(Quips.PAUSE, _rng), 18, UIKit.MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	var resume := UIKit.button("RESUME", Vector2(340, 80), 30, UIKit.LIME)
 	resume.pressed.connect(func():
 		paused = false
@@ -593,7 +666,7 @@ func _on_dab() -> void:
 		view.emit_sparks(weld.torch, 6, Vector2.UP, PI, 25.0, UIKit.YELLOW)
 	else:
 		Sfx.play("clunk", -4.0)
-		toast("COLD DAB! WAIT FOR THE PUDDLE" if weld.arc_on else "STRIKE THE ARC FIRST!")
+		toast(Quips.pick(Quips.COLD_DAB, _rng) if weld.arc_on else "STRIKE THE ARC FIRST!")
 
 
 # --- per-frame ----------------------------------------------------------------------
@@ -632,6 +705,7 @@ func _process(delta: float) -> void:
 		weld.step(delta, false, wp)
 	for p: PlateSurface in plates:
 		p.flush()
+	_job_effects(delta)
 	_tag.position = input.screen_pos + Vector2(0, -78)
 	_readout_timer -= delta
 	if _readout_timer <= 0.0:
@@ -709,6 +783,46 @@ func _weld_step(wp: Vector2, dt: float) -> void:
 		Sfx.loop("arc", false)
 
 
+## Per-job happenings while welding: wind gusts, and a running commentary when things go
+## wrong (or very pink).
+func _job_effects(delta: float) -> void:
+	var welding := _playing() and stage == Stage.WELD
+	if welding:
+		_job_time += delta
+		draft.update(delta)
+	weld.draft = draft.offset()
+	view.draft_level = draft.level if stage == Stage.WELD else 0.0
+	view.draft_dir = draft.dir
+	if not welding:
+		return
+	if draft.phase == Draft.Phase.RISING and draft.gusts == 1:
+		_quip("first_gust", "WHO LEFT THE ROLLER DOOR OPEN?!", UIKit.BLUE, 99.0)
+	elif draft.phase == Draft.Phase.RISING:
+		_quip("gust", Quips.pick(Quips.GUST, _rng), UIKit.BLUE, 6.0)
+	if weld.puddle_exposed() and draft.level > 0.5:
+		_quip("pores", "POROSITY! LET GO TILL IT PASSES", UIKit.RED, 4.0)
+	if weld.react > 0.0 and weld.arc_on:
+		var i := clampi(int(round((weld.torch.x - 3.0) / WeldSim.SAMPLE)), 0, weld.n - 1)
+		if weld.oxid[i] > 0.32:
+			_quip("blue", "IT'S GOING BLUE! KEEP THE GAS ON IT!", UIKit.BLUE, 5.0)
+	var burned := 0
+	for b in weld.burned:
+		burned += b
+	if burned > _burned_seen:
+		_quip("burn", Quips.pick(Quips.BURN, _rng), UIKit.RED, 4.0)
+	_burned_seen = burned
+	if weld.soak > 0.0 and weld.base_heat > 0.3:
+		_quip("soak", "THE PLATE'S HEATING UP: SPEED UP!", UIKit.ORANGE, 99.0)
+
+
+## A toast that only shows again after `cooldown` seconds.
+func _quip(id: String, text: String, color: Color, cooldown: float) -> void:
+	if _job_time < float(_quips.get(id, 0.0)):
+		return
+	_quips[id] = _job_time + cooldown
+	toast(text, color)
+
+
 func _update_readout(wp: Vector2) -> void:
 	_tag.text = ""
 	match stage:
@@ -758,16 +872,16 @@ func _update_readout(wp: Vector2) -> void:
 			var h := weld.puddle_heat if weld.arc_on else 0.0
 			_heat.heat = clampf(h / 1.8, 0.0, 1.0)
 			_heat.good_from = 0.7 / 1.8
-			_heat.good_to = 1.25 / 1.8
+			_heat.good_to = minf(1.25, weld.overheat - 0.1) / 1.8
 			var lbl := "ARC OFF"
 			if weld.arc_on:
 				lbl = "HEATING..."
 				if h >= WeldSim.MELT:
 					if h < 0.7:
 						lbl = "COLD: SLOW DOWN"
-					elif h <= 1.25:
+					elif h <= minf(1.25, weld.overheat - 0.1):
 						lbl = "PERFECT HEAT"
-					elif h <= WeldSim.OVERHEAT:
+					elif h <= weld.overheat:
 						lbl = "HOT: SPEED UP"
 					else:
 						lbl = "TOO HOT!"
@@ -832,3 +946,33 @@ class DabButton:
 		draw_line(c + Vector2(-r * 0.45, r * 0.05), c + Vector2(r * 0.5, -r * 0.6), UIKit.INK, 12)
 		draw_line(c + Vector2(-r * 0.45, r * 0.05), c + Vector2(r * 0.5, -r * 0.6), Color("d99a5b"), 6)
 		UIKit.draw_text(self, c + Vector2(-r, r * 0.55), "DAB", 40, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, 10)
+
+
+## The foreman's note stuck to the work order.
+class StickyNote:
+	extends Control
+
+	func _init(who: String, text: String) -> void:
+		custom_minimum_size = Vector2(270, 150)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var body := UIKit.label(text.replace("\n", " "), 19, UIKit.INK)
+		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.position = Vector2(22, 34)
+		body.size = Vector2(228, 90)
+		add_child(body)
+		var sig := UIKit.title("- " + who, 18, Color("c2410c"), HORIZONTAL_ALIGNMENT_RIGHT)
+		sig.remove_theme_constant_override("outline_size")
+		sig.add_theme_constant_override("outline_size", 0)
+		sig.position = Vector2(20, 112)
+		sig.size = Vector2(230, 26)
+		add_child(sig)
+		resized.connect(func(): pivot_offset = size * 0.5)
+		rotation = deg_to_rad(3.0)
+
+	func _draw() -> void:
+		var r := Rect2(Vector2(8, 6), size - Vector2(16, 12))
+		draw_rect(Rect2(r.position + Vector2(5, 7), r.size), Color(0, 0, 0, 0.35))
+		draw_rect(r.grow(3), UIKit.INK)
+		draw_rect(r, Color("ffe066"))
+		draw_rect(Rect2(r.position, Vector2(r.size.x, 20)), Color("ffd23f"))
+		draw_rect(Rect2(Vector2(size.x * 0.5 - 34, r.position.y - 10), Vector2(68, 20)), Color(1, 1, 1, 0.55))

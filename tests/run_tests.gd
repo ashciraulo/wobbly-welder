@@ -4,6 +4,34 @@ extends SceneTree
 
 var failures := 0
 
+## A scripted welder's settings that 3-star each job's weld: [speed, dab interval, weave, aim, speed ramp].
+## Found with tests/tune_levels.gd.
+const WINNING := {
+	"l10_ss_v": [2.6, 0.45, 3.0, 0.0, 0.0],
+	"l11_al_lap": [3.0, 0.45, 0.0, 2.0, 0.4],
+	"l12_al_v": [2.3, 0.55, 3.0, 0.0, 0.4],
+	"l13_ss_wavy": [2.6, 0.45, 2.0, 0.0, 0.0],
+	"l14_paint": [2.0, 0.55, 1.0, 0.0, 0.0],
+	"l15_draft": [2.0, 0.55, 0.0, 0.0, 0.0],
+	"l16_draft_al": [2.6, 0.45, 0.0, 2.0, 0.0],
+	"l17_draft_tee": [1.7, 0.80, 0.0, 1.0, 0.0],
+	"l18_ti_sheet": [3.5, 0.45, 0.0, 0.0, 0.0],
+	"l19_ti_v": [2.0, 0.68, 0.0, 0.0, 0.0],
+	"l1_vbutt": [2.0, 0.68, 0.0, 0.0, 0.0],
+	"l20_ti_lap": [2.6, 0.45, 0.0, 2.0, 0.0],
+	"l21_ti_gap": [2.0, 0.55, 1.0, 0.0, 0.0],
+	"l22_ti_draft": [1.4, 0.80, 0.0, 0.5, 0.0],
+	"l23_steve": [2.6, 0.68, 2.0, 0.0, 0.0],
+	"l2_vbutt_8": [1.4, 0.80, 3.0, 0.0, 0.0],
+	"l3_sheet": [2.6, 0.45, 3.0, 0.0, 0.0],
+	"l4_lap": [2.0, 0.68, 0.0, 2.0, 0.0],
+	"l5_tee": [1.4, 0.80, 0.0, 1.0, 0.0],
+	"l6_wide": [1.4, 0.80, 2.0, 0.0, 0.0],
+	"l7_taper": [2.0, 0.55, 1.0, 0.0, 0.0],
+	"l8_rusty": [2.0, 0.80, 2.0, 0.0, 0.0],
+	"l9_ss_sheet": [3.5, 0.45, 0.0, 0.0, 0.0],
+}
+
 
 func _init() -> void:
 	test_bevel_reaches_line()
@@ -20,6 +48,11 @@ func _init() -> void:
 	test_rhythm_track()
 	test_endless_weave()
 	test_music()
+	test_every_job_winnable()
+	test_job_variations()
+	test_titanium_gas()
+	test_draught()
+	test_unlocks_and_levels()
 	print("\n%s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
 
@@ -463,3 +496,137 @@ func test_music() -> void:
 	for track: String in MusicTracks.TRACKS:
 		var stream := load(MusicTracks.TRACKS[track]) as AudioStreamOggVorbis
 		check(stream != null and stream.get_length() > 45.0, "%s track loads and is a decent length" % track)
+
+
+func test_every_job_winnable() -> void:
+	print("every job winnable")
+	for id in LevelDefs.ORDER:
+		var lv := LevelDefs.get_level(id)
+		check(WINNING.has(id), "%s has winning settings" % id)
+		if not WINNING.has(id):
+			continue
+		var p: Array = WINNING[id]
+		var r := Bot.run(lv, p[0], p[1], p[2], p[3], p[4])
+		check(r.frac >= 0.93, "%s weld can score near full marks (%.3f)" % [id, r.frac])
+
+
+func test_job_variations() -> void:
+	print("job variations")
+	var taper := LevelDefs.get_level("l7_taper")
+	check(absf(LevelDefs.gap_at(taper, 0.0) - 1.5) < 0.01 and absf(LevelDefs.gap_at(taper, 100.0) - 4.0) < 0.01, "taper gap opens from 1.5 to 4 mm")
+	check(LevelDefs.fill_target_at(taper, 100.0) > LevelDefs.fill_target_at(taper, 0.0), "wider gap needs more filler")
+	var wavy := LevelDefs.get_level("l13_ss_wavy")
+	var lo := 99.0
+	var hi := 0.0
+	for x in range(0, 101):
+		var g := LevelDefs.gap_at(wavy, x)
+		lo = minf(lo, g)
+		hi = maxf(hi, g)
+	check(lo >= 1.2 - 0.01 and hi <= 3.6 + 0.01 and hi - lo > 1.2, "wavy gap wanders within its range (%.1f..%.1f)" % [lo, hi])
+	# Straight down the middle of a wide gap: fuses neither toe.
+	var wide := LevelDefs.get_level("l6_wide")
+	var ws := WeldSim.new(wide.plate_length)
+	ws.configure(wide)
+	run_weld(ws, 1.4, 0.5, 0.0)
+	var straight: Dictionary = CampaignScoring._weld(wide, ws, 5000)
+	var woven := Bot.run(wide, 1.4, 0.8, 2.0, 0.0, 0.0)
+	check(woven.frac > straight.score / 5000.0 + 0.1 and straight.notes.any(func(n): return "toe" in n), "wide gap rewards a weave (%.2f vs %.2f)" % [woven.frac, straight.score / 5000.0])
+	# Lap joint: aiming at the bottom plate beats aiming at the top edge.
+	var lap := LevelDefs.get_level("l4_lap")
+	var low := Bot.run(lap, 2.0, 0.68, 0.0, 2.0, 0.0)
+	var high := Bot.run(lap, 2.0, 0.68, 0.0, -1.0, 0.0)
+	check(low.frac > high.frac + 0.1 and high.notes.any(func(n): return "edge away" in n or "wet out" in n), "lap joint wants aiming at the bottom plate (%.2f vs %.2f)" % [low.frac, high.frac])
+	# Aluminium heat soak: holding the same pace overheats the far end.
+	var al := LevelDefs.get_level("l12_al_v")
+	var steady := Bot.run(al, 2.3, 0.55, 3.0, 0.0, 0.0)
+	var ramped := Bot.run(al, 2.3, 0.55, 3.0, 0.0, 0.4)
+	check(ramped.frac >= steady.frac, "aluminium rewards speeding up (%.3f vs %.3f)" % [ramped.frac, steady.frac])
+	check((ramped.sim as WeldSim).base_heat > 0.2, "aluminium plate soaks up heat (%.2f)" % (ramped.sim as WeldSim).base_heat)
+	# Thin sheet burns through sooner than plate.
+	var sheet := LevelDefs.get_level("l3_sheet")
+	var w := WeldSim.new(sheet.plate_length)
+	w.configure(sheet)
+	var w6 := WeldSim.new(100.0)
+	w6.configure(LevelDefs.get_level("l1_vbutt"))
+	check(w.burn < w6.burn and w.heat_mul > w6.heat_mul, "3 mm sheet heats faster and burns through sooner")
+	# Tacks need melting in.
+	var rusty := LevelDefs.get_level("l8_rusty")
+	var wt := WeldSim.new(rusty.plate_length)
+	wt.configure(rusty)
+	var notes: Array = CampaignScoring._weld(rusty, wt, 5000).notes
+	check(notes.any(func(n): return "tack" in n), "unmelted tacks are called out")
+	# Paint is slower to wheel off than mill scale.
+	var pp := PlateSurface.new(100, 25, false, LevelDefs.get_level("l14_paint"), 1)
+	var pm := PlateSurface.new(100, 25, false, LevelDefs.get_level("l1_vbutt"), 1)
+	check(pp.wire_mul < pm.wire_mul, "paint takes longer to wire wheel than mill scale")
+
+
+func test_titanium_gas() -> void:
+	print("titanium gas")
+	var lv := LevelDefs.get_level("l19_ti_v")
+	var good := Bot.run(lv, 2.0, 0.68, 0.0, 0.0, 0.0)
+	var gw: WeldSim = good.sim
+	var max_ox := 0.0
+	for o in gw.oxid:
+		max_ox = maxf(max_ox, o)
+	check(max_ox < 0.16, "steady titanium weld stays silver/straw (max %.2f)" % max_ox)
+	# Weld, then wave the torch off somewhere else straight away: the crater goes blue.
+	var w := WeldSim.new(lv.plate_length)
+	w.configure(lv)
+	for i in 240:
+		w.step(1.0 / 60.0, true, Vector2(30.0 + i * 0.03, 0))
+	for i in 3:
+		w.step(1.0 / 60.0, false, Vector2(37, 0))
+	# Strike again far away: the gas follows the torch and leaves the hot crater bare.
+	for i in 120:
+		w.step(1.0 / 60.0, true, Vector2(80, 0))
+	var crater := w.oxid[int(37.0 / WeldSim.SAMPLE)]
+	check(crater > 0.06, "leaving a hot titanium crater without gas discolours it (%.2f)" % crater)
+	# Same weld, but stopping in place: post-flow keeps it silver.
+	var w2 := WeldSim.new(lv.plate_length)
+	w2.configure(lv)
+	for i in 240:
+		w2.step(1.0 / 60.0, true, Vector2(30.0 + i * 0.03, 0))
+	for i in 300:
+		w2.step(1.0 / 60.0, false, Vector2(37.2, 0))
+	var crater2 := w2.oxid[int(37.0 / WeldSim.SAMPLE)]
+	check(crater2 < crater * 0.5, "post-flow protects the crater (%.2f vs %.2f)" % [crater2, crater])
+	var res: Dictionary = CampaignScoring._gas(lv, w, 2000)
+	check(res.notes.size() > 0, "gas section explains the discolouring")
+
+
+func test_draught() -> void:
+	print("draught")
+	var lv := LevelDefs.get_level("l15_draft")
+	var d := Draft.new(6.0, 3)
+	var gusted := false
+	for i in 60 * 20:
+		d.update(1.0 / 60.0)
+		gusted = gusted or d.level >= 1.0
+	check(gusted and d.gusts >= 2, "gusts come and go (%d gusts in 20 s)" % d.gusts)
+	var w := WeldSim.new(lv.plate_length)
+	w.configure(lv)
+	w.draft = Vector2(0, 6)
+	for i in 300:
+		w.step(1.0 / 60.0, true, Vector2(20 + i * 0.03, 0))
+	var g: Dictionary = CampaignScoring._gas(lv, w, 2000)
+	check(g.notes.any(func(n): return "pinholes" in n), "welding through a gust leaves porosity")
+	var calm := Bot.run(lv, 2.0, 0.55, 0.0, 0.0, 0.0)
+	check(calm.frac > 0.93, "waiting out the gusts keeps the weld clean (%.3f)" % calm.frac)
+
+
+func test_unlocks_and_levels() -> void:
+	print("levels")
+	check(LevelDefs.ORDER.size() >= 20, "plenty of jobs (%d)" % LevelDefs.ORDER.size())
+	for id in LevelDefs.ORDER:
+		var lv := LevelDefs.get_level(id)
+		var m: Dictionary = lv.max_score
+		check(LevelDefs.max_total(lv) == 10000, "%s is out of 10000" % id)
+		check(m.has("prep") == LevelDefs.has_prep(lv), "%s has a prep section only if it has a bevel" % id)
+		check(m.has("gas") == LevelDefs.gas_matters(lv), "%s scores gas only where it matters" % id)
+	check(LevelDefs.get_level("l6_wide").note[1].contains("Steve near a grinder"), "Steve's first wide gap gets the grinder note")
+	var plates := make_plates(LevelDefs.get_level("l4_lap"))
+	var w := WeldSim.new(100.0)
+	w.configure(LevelDefs.get_level("l4_lap"))
+	var res := CampaignScoring.score(LevelDefs.get_level("l4_lap"), plates, w)
+	check(res.sections.size() == 2 and res.sections[0].name == "Clean", "fillet jobs skip prep scoring")

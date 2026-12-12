@@ -11,6 +11,12 @@ var _cfg := ConfigFile.new()
 
 func _ready() -> void:
 	_cfg.load(SAVE_PATH)
+	if "--unlock-all" in OS.get_cmdline_user_args():
+		unlock_all = true
+	if OS.has_feature("web"):
+		var q = JavaScriptBridge.eval("window.location.search", true)
+		if typeof(q) == TYPE_STRING and "unlock" in q:
+			unlock_all = true
 
 
 func get_best(level_id: String) -> Dictionary:
@@ -29,6 +35,27 @@ func record_campaign_result(level_id: String, score: int, stars: int) -> bool:
 		_cfg.set_value("campaign", level_id + "_stars", stars)
 	_cfg.save(SAVE_PATH)
 	return improved
+
+
+## Debug: every job unlocked (?unlock on the web, --unlock-all on the command line).
+var unlock_all := false
+
+
+## Jobs unlock in order: earn at least one star on a job to open the next.
+func is_unlocked(level_id: String) -> bool:
+	if unlock_all:
+		return true
+	var i := LevelDefs.ORDER.find(level_id)
+	if i <= 0:
+		return true
+	return int(get_best(LevelDefs.ORDER[i - 1]).stars) > 0
+
+
+func next_level_id(level_id: String) -> String:
+	var i := LevelDefs.ORDER.find(level_id)
+	if i < 0 or i + 1 >= LevelDefs.ORDER.size():
+		return ""
+	return LevelDefs.ORDER[i + 1]
 
 
 func get_high_score(mode: String) -> int:
