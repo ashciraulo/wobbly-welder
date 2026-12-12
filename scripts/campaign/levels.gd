@@ -382,7 +382,11 @@ static func required_half_cap_at(level: Dictionary, x: float) -> float:
 			return fillet_leg(level)
 		"butt_sq":
 			return gap_at(level, x) * 0.5 + 1.0 + level.toe_margin
-	return gap_at(level, x) * 0.5 + bevel_target_width(level) + level.toe_margin
+	# The bevel band on the bench starts at the narrowest gap's edge (wider stretches just eat
+	# into the plate), so the toe you can see is there; a wide stretch still needs the bead to
+	# reach a little past the gap's edge.
+	var toe := min_gap(level) * 0.5 + bevel_target_width(level)
+	return maxf(toe, gap_at(level, x) * 0.5 + 0.8) + level.toe_margin
 
 
 ## Half-width the cap must reach for an even-gap job (kept for older callers and the HUD).

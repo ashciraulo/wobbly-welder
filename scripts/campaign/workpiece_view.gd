@@ -560,8 +560,8 @@ func _draw_draft() -> void:
 		var across := fmod(k * 0.6180339 * 997.0, 1.0)
 		var start := vis.position + Vector2(across * vis.size.x * 1.2 - vis.size.x * 0.1, -vis.size.y * 0.15)
 		var p := start + d * u * vis.size.y * 1.3
-		var len := 10.0 + (k % 3) * 6.0
-		_ci.draw_line(p, p + d * len, Color(0.85, 0.95, 1.0, 0.35 * a), 0.5 + (k % 2) * 0.3)
+		var streak := 10.0 + (k % 3) * 6.0
+		_ci.draw_line(p, p + d * streak, Color(0.85, 0.95, 1.0, 0.35 * a), 0.5 + (k % 2) * 0.3)
 
 
 ## Shielding gas: a soft blue cloud around the cup (pushed about by the wind), plus the

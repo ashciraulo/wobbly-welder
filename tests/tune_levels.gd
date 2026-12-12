@@ -14,7 +14,7 @@ func _init() -> void:
 				for weave in [0.0, 1.0, 2.0, 3.0]:
 					for aim in ([0.0] if not LevelDefs.is_fillet(lv) else [0.5, 1.0, 1.5, 2.0]):
 						for ramp in ([0.0] if float(Materials.get_mat(lv.material).soak) <= 0.0 else [0.0, 0.4, 0.8]):
-							var r := Bot.run(lv, speed, dab, weave, aim, ramp)
+							var r := Bot.run(lv, speed, dab, weave, aim, ramp, float(OS.get_environment("WOBBLE")) if OS.get_environment("WOBBLE") != "" else 0.0)
 							if best.is_empty() or r.frac > best.frac:
 								best = r
 		print("%-14s best %.3f  speed %.1f dab %.2f weave %.1f aim %.1f ramp %.1f  %s" % [id, best.frac, best.speed, best.dab, best.weave, best.aim, best.ramp, best.notes])

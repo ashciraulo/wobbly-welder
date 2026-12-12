@@ -508,6 +508,9 @@ func test_every_job_winnable() -> void:
 		var p: Array = WINNING[id]
 		var r := Bot.run(lv, p[0], p[1], p[2], p[3], p[4])
 		check(r.frac >= 0.93, "%s weld can score near full marks (%.3f)" % [id, r.frac])
+		# Same settings with the wobbly torch on and a welder correcting it a reaction time late.
+		var rw := Bot.run(lv, p[0], p[1], p[2], p[3], p[4], 1.0)
+		check(rw.frac >= 0.86, "%s is still fair with the torch wobbling (%.3f)" % [id, rw.frac])
 
 
 func test_job_variations() -> void:
@@ -591,6 +594,9 @@ func test_titanium_gas() -> void:
 		w2.step(1.0 / 60.0, false, Vector2(37.2, 0))
 	var crater2 := w2.oxid[int(37.0 / WeldSim.SAMPLE)]
 	check(crater2 < crater * 0.5, "post-flow protects the crater (%.2f vs %.2f)" % [crater2, crater])
+	var empty := WeldSim.new(lv.plate_length)
+	empty.configure(lv)
+	check(CampaignScoring._gas(lv, empty, 2000).score == 0, "no gas points for a joint that was never welded")
 	var res: Dictionary = CampaignScoring._gas(lv, w, 2000)
 	check(res.notes.size() > 0, "gas section explains the discolouring")
 

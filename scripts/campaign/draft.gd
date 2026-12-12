@@ -19,9 +19,9 @@ var _t := 0.0
 var _rng := RandomNumberGenerator.new()
 
 
-func _init(p_strength: float, seed: int) -> void:
+func _init(p_strength: float, rng_seed: int) -> void:
 	strength = p_strength
-	_rng.seed = seed
+	_rng.seed = rng_seed
 	_left = _rng.randf_range(4.0, 6.0)   # a calm start so the player can get going
 
 

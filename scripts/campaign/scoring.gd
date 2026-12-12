@@ -169,9 +169,9 @@ static func _weld(level: Dictionary, w: WeldSim, max_pts: int) -> Dictionary:
 			if l + r < 2.0:
 				toe_miss += 1
 			# Fillets: melting way past the leg on the top/wall side eats the edge away.
-			if fillet and w.left_cov[i] < -(req + 1.6):
+			if fillet and w.left_cov[i] < -(req + 2.4):
 				undercut += 1
-				fusion -= 0.5
+				fusion -= 0.35
 		var f := w.fill[i] / LevelDefs.fill_target_at(level, x)
 		var s := 1.0
 		if f < 0.8:
@@ -267,7 +267,10 @@ static func _gas(level: Dictionary, w: WeldSim, max_pts: int) -> Dictionary:
 	var blue := 0
 	var grey := 0
 	var reactive := w.react > 0.0
+	var welded := 0
 	for i in range(i0, i1 + 1):
+		if w.right_cov[i] > w.left_cov[i]:
+			welded += 1
 		if w.pores[i] > 0.06:
 			porous += 1
 		if reactive:
@@ -284,6 +287,8 @@ static func _gas(level: Dictionary, w: WeldSim, max_pts: int) -> Dictionary:
 	if reactive:
 		frac = ox_sum / count
 	frac = clampf(frac - 1.5 * float(porous) / count, 0.0, 1.0)
+	# Nothing welded, nothing shielded: no points for metal that never saw the arc.
+	frac *= float(welded) / count
 	if porous > 0:
 		if float(level.draft) > 0.0:
 			notes.append("%d mm of pinholes: a gust blew the gas away (ease off the arc until it passes)" % roundi(porous * mm))

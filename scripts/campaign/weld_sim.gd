@@ -188,7 +188,7 @@ func step(dt: float, want_arc: bool, aim: Vector2) -> void:
 			heat[i] += HEAT_IN * eff * exp(-dx * dx / (2.0 * HEAT_SIGMA * HEAT_SIGMA)) * dt
 	var k := exp(-COOL * cool_mul * dt)
 	if soak > 0.0:
-		base_heat = minf(base_heat + soak * dt, 0.6) if arc_on else maxf(0.0, base_heat - 0.02 * dt)
+		base_heat = minf(base_heat + soak * dt, 0.42) if arc_on else maxf(0.0, base_heat - 0.02 * dt)
 		var b := base_heat * (1.0 - k)
 		for i in n:
 			heat[i] = heat[i] * k + b
